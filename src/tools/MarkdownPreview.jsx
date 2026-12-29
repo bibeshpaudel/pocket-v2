@@ -11,7 +11,7 @@ import hljs from "highlight.js/lib/common";
 import DOMPurify from "dompurify";
 import "katex/dist/katex.min.css";
 import { Panel } from "../../Pocket Design System/components/surfaces/Panel.jsx";
-import { Textarea } from "../../Pocket Design System/components/forms/Textarea.jsx";
+import { MarkdownEditor } from "./MarkdownEditor.jsx";
 import { Button } from "../../Pocket Design System/components/core/Button.jsx";
 import { IconButton } from "../../Pocket Design System/components/core/IconButton.jsx";
 import { SegmentedControl } from "../../Pocket Design System/components/forms/SegmentedControl.jsx";
@@ -133,6 +133,7 @@ if (typeof document !== "undefined" && !document.getElementById("pkt-css-md")) {
   document.head.appendChild(s);
 }
 
+const CODE_LANGUAGES = hljs.listLanguages();
 const NEW_DOC = "new";
 
 // Reopen earlier documents. Hidden until there is something to switch to.
@@ -200,6 +201,8 @@ export default function MarkdownPreviewScreen() {
   const [view, setView] = React.useState("Split");
   const [dragging, setDragging] = React.useState(false);
   const fileRef = React.useRef(null);
+  const editorRef = React.useRef(null);
+  const replaceAll = (text) => editorRef.current.replace(text);
 
   const deferred = React.useDeferredValue(input);
   const html = React.useMemo(() => render(deferred), [deferred]);
@@ -209,7 +212,7 @@ export default function MarkdownPreviewScreen() {
     const reader = new FileReader();
     const token = docs.loadToken();
     // Ignore the file if the user switched documents while it was being read.
-    reader.onload = () => { if (docs.loadToken() === token) setInput(String(reader.result || "")); };
+    reader.onload = () => { if (docs.loadToken() === token) replaceAll(String(reader.result || "")); };
     reader.readAsText(file);
   };
   const onPick = (e) => { readFile(e.target.files && e.target.files[0]); e.target.value = ""; };
@@ -229,7 +232,7 @@ export default function MarkdownPreviewScreen() {
         <span style={{ marginLeft: "auto", display: "flex", alignItems: "center", flexWrap: "wrap", gap: 6 }}>
           <SaveStatus doc={doc} />
           <Button variant="secondary" size="sm" icon="upload" onClick={() => fileRef.current && fileRef.current.click()}>Import .md</Button>
-          <Button variant="ghost" size="sm" icon="rotate-ccw" onClick={() => setInput(SAMPLE)}>Sample</Button>
+          <Button variant="ghost" size="sm" icon="rotate-ccw" onClick={() => replaceAll(SAMPLE)}>Sample</Button>
           <MarkdownExportMenu markdown={input} render={render} />
         </span>
         <input ref={fileRef} type="file" accept=".md,.markdown,.mdx,.txt,text/markdown,text/plain"
@@ -238,20 +241,20 @@ export default function MarkdownPreviewScreen() {
       <DocNotice doc={doc} docs={docs} />
 
       <div style={{ flex: 1, minHeight: 0, display: "grid", gridTemplateColumns: showEditor && showPreview ? "1fr 1fr" : "1fr", gap: 14 }}>
-        {showEditor ? (
-          <div style={{ display: "flex", minHeight: 0 }}
+        {/* Hidden rather than unmounted in Preview view, so undo history survives. */}
+          <div style={{ display: showEditor ? "flex" : "none", minHeight: 0, minWidth: 0 }}
             className={dragging ? "pkt-md-drop" : undefined}
             onDragOver={(e) => { e.preventDefault(); if (!dragging) setDragging(true); }}
             onDragLeave={(e) => { if (e.currentTarget === e.target) setDragging(false); }}
             onDrop={onDrop}>
             <Panel title="Markdown" variant="sunken" meta={input.length.toLocaleString() + " chars"}
-              actions={<IconButton icon="x" label="Clear" size="sm" onClick={() => setInput("")} />}
+              actions={<IconButton icon="x" label="Clear" size="sm" onClick={() => replaceAll("")} />}
               style={{ flex: 1, minWidth: 0 }}>
-              <Textarea bare value={input} onChange={(e) => setInput(e.target.value)}
-                placeholder="Type or drop a .md file here…" style={{ flex: 1, padding: "12px 14px", minHeight: 0 }} />
+              {/* Keyed per loaded document: undo must never cross documents. */}
+              <MarkdownEditor key={docs.loadToken()} ref={editorRef} value={input} onChange={setInput}
+                languages={CODE_LANGUAGES} placeholder="Type or drop a .md file here…" />
             </Panel>
           </div>
-        ) : null}
 
         {showPreview ? (
           <Panel title="Preview" variant="raised">
