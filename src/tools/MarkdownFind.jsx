@@ -53,6 +53,19 @@ if (typeof document !== "undefined" && !document.getElementById("pkt-css-mdf")) 
   document.head.appendChild(s);
 }
 
+/** Scroll offset that puts the line holding `position` at the top of the textarea `el`. */
+export function textTop(el, position) {
+  const style = window.getComputedStyle(el);
+  const mirror = document.createElement("div");
+  for (const key of COPIED_STYLES) mirror.style[key] = style[key];
+  Object.assign(mirror.style, { position: "absolute", visibility: "hidden", boxSizing: "border-box", width: el.clientWidth + "px", paddingBottom: "0" });
+  mirror.textContent = el.value.slice(0, position) + " "; // wraps exactly as the textarea does
+  document.body.appendChild(mirror);
+  const top = mirror.offsetHeight - (parseFloat(style.lineHeight) || 20) - (parseFloat(style.paddingTop) || 0);
+  mirror.remove();
+  return Math.max(0, top);
+}
+
 function marked(text, matches, current) {
   const first = Math.max(0, Math.min(current - MARK_LIMIT / 2, matches.length - MARK_LIMIT));
   const parts = [];

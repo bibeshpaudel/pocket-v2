@@ -247,6 +247,12 @@ invisible copy of the text behind the transparent textarea; replacements go thro
 and Replace all is one edit. Inserting over ~400 lines through `execCommand` freezes the tab, so larger Replace alls write
 directly and keep their own undo record (`history()`); that write drops the native history of earlier edits. Never touch the preview DOM.
 
+**markdown outline & TOC** (`src/tools/MarkdownOutline.jsx` UI + `markdown-outline.js` engine, unit-tested):
+`markdown-render.js` is the one marked pipeline for preview and exports; it returns `{ html, headings, toc }` from a
+single parse. Heading ids (GitHub-style slugs, `-1` for duplicates) are added **after** DOMPurify, which would strip
+ids like `title`. The TOC lives between `<!-- toc -->` and `<!-- /toc -->` and is only written when the user clicks.
+In-page `#` links are intercepted so they scroll the preview without touching the router's URL.
+
 **markdown export** (`src/tools/MarkdownExportMenu.jsx` UI + `markdown-export.js` engine; `markdown-docx.js` and
 `markdown-math.js` for Word): Export menu with .md/.html/.pdf/.png/.docx downloads and rich/plain/Markdown/HTML copy. All
 of it consumes the previewer's own `render()` output, and `markdown-css.js` is shared by preview and exports, so style

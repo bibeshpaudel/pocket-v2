@@ -3,12 +3,7 @@
 // output, and .md file import (button + drag-and-drop). Autosaves per document and per tab
 // (see markdown-docs.js). Built from DS primitives + tokens.
 import React from "react";
-import { Marked } from "marked";
-import { markedHighlight } from "marked-highlight";
-import markedKatex from "marked-katex-extension";
-import markedFootnote from "marked-footnote";
-import hljs from "highlight.js/lib/common";
-import DOMPurify from "dompurify";
+import { flushSync } from "react-dom";
 import "katex/dist/katex.min.css";
 import { Panel } from "../../Pocket Design System/components/surfaces/Panel.jsx";
 import { MarkdownEditor } from "./MarkdownEditor.jsx";
@@ -21,61 +16,9 @@ import { docTitle } from "./markdown-docs.js";
 import { MARKDOWN_CSS } from "./markdown-css.js";
 import { MarkdownExportMenu } from "./MarkdownExportMenu.jsx";
 import { useMarkdownDocs } from "./use-markdown-docs.js";
-
-// One configured Marked instance (highlight + math + footnotes + GFM).
-const marked = new Marked(
-  markedHighlight({
-    langPrefix: "hljs language-",
-    highlight(code, lang) {
-      const language = lang && hljs.getLanguage(lang) ? lang : "plaintext";
-      try { return hljs.highlight(code, { language }).value; } catch (e) { return code; }
-    },
-  })
-);
-marked.use(markedKatex({ throwOnError: false, nonStandard: true }));
-marked.use(markedFootnote());
-marked.setOptions({ gfm: true, breaks: false });
-
-// Block math ($$…$$) only parses when the delimiters sit on their own block. Many people
-// write it right under a line of text with no blank line, so surround standalone `$$`
-// delimiter lines with blank lines — but never touch fenced code blocks.
-function ensureMathBlocks(md) {
-  const lines = md.replace(/\r\n/g, "\n").split("\n");
-  const out = [];
-  let inFence = false, fenceTok = "", inMath = false;
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    const t = line.trim();
-    const fence = t.match(/^(```|~~~)/);
-    if (!inMath && fence) {
-      if (!inFence) { inFence = true; fenceTok = fence[1]; }
-      else if (t.startsWith(fenceTok)) { inFence = false; }
-      out.push(line);
-      continue;
-    }
-    if (inFence) { out.push(line); continue; }
-    if (t === "$$") {
-      if (!inMath) {
-        if (out.length && out[out.length - 1].trim() !== "") out.push("");
-        out.push(line);
-        inMath = true;
-      } else {
-        out.push(line);
-        inMath = false;
-        if (i + 1 < lines.length && lines[i + 1].trim() !== "") out.push("");
-      }
-      continue;
-    }
-    out.push(line);
-  }
-  return out.join("\n");
-}
-
-function render(md) {
-  if (!md.trim()) return "";
-  const raw = marked.parse(ensureMathBlocks(md));
-  return DOMPurify.sanitize(raw);
-}
+import { renderDocument, render, CODE_LANGUAGES } from "./markdown-render.js";
+import { MarkdownOutline, scrollToAnchor } from "./MarkdownOutline.jsx";
+import { tocEdit } from "./markdown-outline.js";
 
 const SAMPLE = `# Markdown Previewer
 
@@ -134,8 +77,22 @@ if (typeof document !== "undefined" && !document.getElementById("pkt-css-md")) {
 }
 
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
-const CODE_LANGUAGES = hljs.listLanguages();
 const NEW_DOC = "new";
+const OUTLINE_KEY = "pocket-md-outline";
+const SYNC_KEY = "pocket-md-outline-sync";
+const isNarrow = () => window.matchMedia("(max-width: 760px)").matches;
+
+// A remembered on/off setting.
+function useStoredFlag(key, initial) {
+  const [on, setOn] = React.useState(() => {
+    try { const v = localStorage.getItem(key); return v === null ? initial : v === "1"; } catch (e) { return initial; }
+  });
+  const set = (next) => {
+    setOn(next);
+    try { localStorage.setItem(key, next ? "1" : "0"); } catch (e) { /* not remembered */ }
+  };
+  return [on, set];
+}
 
 // Reopen earlier documents. Hidden until there is something to switch to.
 function DocPicker({ doc, docs }) {
@@ -204,10 +161,14 @@ export default function MarkdownPreviewScreen() {
   const fileRef = React.useRef(null);
   const editorRef = React.useRef(null);
   const rootRef = React.useRef(null);
+  const gridRef = React.useRef(null);
+  const [scroller, setScroller] = React.useState(null); // the preview's scrolling element
+  const [outline, setOutline] = useStoredFlag(OUTLINE_KEY, false);
+  const [sync, setSync] = useStoredFlag(SYNC_KEY, true);
   const replaceAll = (text) => editorRef.current.replace(text);
 
   const deferred = React.useDeferredValue(input);
-  const html = React.useMemo(() => render(deferred), [deferred]);
+  const { html, headings, toc } = React.useMemo(() => renderDocument(deferred), [deferred]);
 
   const readFile = (file) => {
     if (!file) return;
@@ -242,10 +203,44 @@ export default function MarkdownPreviewScreen() {
   const showEditor = view !== "Preview";
   const showPreview = view !== "Editor";
 
+  const goTo = (heading, focus) => {
+    if (scroller && scrollToAnchor(scroller, heading.id)) {
+      // Stacked panels on narrow screens: bring the preview itself into view too.
+      if (isNarrow()) gridRef.current.scrollTo({ top: scroller.closest(".pkt-panel").offsetTop, behavior: "smooth" });
+    }
+    if (sync && showEditor && heading.line !== undefined) editorRef.current.goToLine(heading.line, focus);
+  };
+  const fromOutline = (heading) => {
+    // Focusing would raise the on-screen keyboard over the preview.
+    goTo(heading, !isNarrow());
+    if (isNarrow()) setOutline(false);
+  };
+
+  // In-page links (table of contents, footnotes) scroll the preview, not the app's page or URL.
+  const onPreviewClick = (e) => {
+    const link = e.target.closest('a[href^="#"]');
+    if (!link || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    let id = link.getAttribute("href").slice(1);
+    try { id = decodeURIComponent(id); } catch (err) { /* not percent-encoded */ }
+    const heading = headings.find((h) => h.id === id);
+    if (heading) goTo(heading, false);
+    else scrollToAnchor(scroller, id);
+  };
+
+  const writeToc = () => {
+    if (!showEditor) flushSync(() => setView("Split")); // edits go through the visible textarea
+    const source = input.replace(/\r\n?/g, "\n");
+    const now = renderDocument(source); // the preview's copy may lag behind typing
+    editorRef.current.edit(tocEdit(source, now.headings, now.toc));
+  };
+
   return (
     <div ref={rootRef} style={{ display: "flex", flexDirection: "column", gap: 12, height: "100%", minHeight: 0 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
         <SegmentedControl options={["Split", "Editor", "Preview"]} value={view} onChange={setView} />
+        <Button variant={outline ? "secondary" : "ghost"} size="sm" icon="list-tree" aria-pressed={outline}
+          onClick={() => setOutline(!outline)}>Outline</Button>
         <DocPicker doc={doc} docs={docs} />
         <span style={{ marginLeft: "auto", display: "flex", alignItems: "center", flexWrap: "wrap", gap: 6 }}>
           <SaveStatus doc={doc} />
@@ -258,7 +253,13 @@ export default function MarkdownPreviewScreen() {
       </div>
       <DocNotice doc={doc} docs={docs} />
 
-      <div style={{ flex: 1, minHeight: 0, display: "grid", gridTemplateColumns: showEditor && showPreview ? "1fr 1fr" : "1fr", gap: 14 }}>
+      <div ref={gridRef} style={{ position: "relative", flex: 1, minHeight: 0, display: "grid", gap: 14,
+        gridTemplateColumns: (outline ? "minmax(180px, 240px) " : "") + (showEditor && showPreview ? "1fr 1fr" : "1fr") }}>
+        {outline ? (
+          <MarkdownOutline key={doc.docId} headings={headings} scroller={showPreview ? scroller : null}
+            hasToc={!!toc} sync={sync} onSync={setSync} onNavigate={fromOutline} onToc={writeToc}
+            onClose={() => setOutline(false)} />
+        ) : null}
         {/* Hidden rather than unmounted in Preview view, so undo history survives. */}
           <div style={{ display: showEditor ? "flex" : "none", minHeight: 0, minWidth: 0 }}
             className={dragging ? "pkt-md-drop" : undefined}
@@ -277,7 +278,7 @@ export default function MarkdownPreviewScreen() {
         {showPreview ? (
           <Panel title="Preview" variant="raised">
             {html ? (
-              <div className="pkt-md-scroll">
+              <div className="pkt-md-scroll" ref={setScroller} onClick={onPreviewClick}>
                 <div className="pkt-md" dangerouslySetInnerHTML={{ __html: html }} />
               </div>
             ) : (

@@ -11,7 +11,7 @@ import {
   activeFormats, toggleInline, toggleHeading, toggleList, toggleQuote, insertRule,
   setCodeBlock, removeCodeBlock, insertTable, insertLink, linkAt,
 } from "./markdown-format.js";
-import { useMarkdownFind } from "./MarkdownFind.jsx";
+import { useMarkdownFind, textTop } from "./MarkdownFind.jsx";
 
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 const MOD = isMac ? "⌘" : "Ctrl+";
@@ -229,7 +229,8 @@ function TablePicker({ onPick }) {
 }
 
 /** `ref.current.replace(text)` swaps the whole document (undoable where practical);
-    `ref.current.find()` opens Find and Replace. */
+    `ref.current.edit(edit)` applies one formatting-engine edit; `ref.current.goToLine(n, focus)`
+    moves the cursor to the end of a line; `ref.current.find()` opens Find and Replace. */
 export const MarkdownEditor = React.forwardRef(function MarkdownEditor(
   { value, onChange, languages, placeholder, style }, ref
 ) {
@@ -279,6 +280,26 @@ export const MarkdownEditor = React.forwardRef(function MarkdownEditor(
     find() {
       setPop(null);
       find.show();
+    },
+    edit(edit) {
+      const el = area();
+      setPop(null);
+      // execCommand freezes on very long inserts (see MarkdownFind), at the cost of undo.
+      if (edit.insert.split("\n").length > 400) {
+        el.setRangeText(edit.insert, edit.from, edit.to);
+        onChange(el.value);
+      } else apply(edit);
+      el.scrollTop = textTop(el, edit.start);
+    },
+    goToLine(line, focus) {
+      const el = area();
+      const lines = el.value.split("\n").slice(0, line + 1);
+      if (!el.offsetParent || lines.length <= line) return;
+      const end = lines.join("\n").length;
+      if (focus) el.focus({ preventScroll: true });
+      el.setSelectionRange(end, end);
+      el.scrollTop = textTop(el, end - lines[line].length);
+      track();
     },
     replace(text) {
       const el = area();
