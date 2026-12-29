@@ -1,6 +1,7 @@
 // Pocket — Markdown Previewer. Full GFM (tables, task lists, strikethrough, footnotes),
 // LaTeX math via KaTeX (inline $…$ and block $$…$$), code syntax highlighting, sanitized
-// output, and .md file import (button + drag-and-drop). Built from DS primitives + tokens.
+// output, and .md file import (button + drag-and-drop). Autosaves per document and per tab
+// (see markdown-docs.js). Built from DS primitives + tokens.
 import React from "react";
 import { Marked } from "marked";
 import { markedHighlight } from "marked-highlight";
@@ -13,8 +14,13 @@ import { Panel } from "../../Pocket Design System/components/surfaces/Panel.jsx"
 import { Textarea } from "../../Pocket Design System/components/forms/Textarea.jsx";
 import { Button } from "../../Pocket Design System/components/core/Button.jsx";
 import { IconButton } from "../../Pocket Design System/components/core/IconButton.jsx";
-import { CopyButton } from "../../Pocket Design System/components/core/CopyButton.jsx";
 import { SegmentedControl } from "../../Pocket Design System/components/forms/SegmentedControl.jsx";
+import { Select } from "../../Pocket Design System/components/forms/Select.jsx";
+import { Badge } from "../../Pocket Design System/components/core/Badge.jsx";
+import { docTitle } from "./markdown-docs.js";
+import { MARKDOWN_CSS } from "./markdown-css.js";
+import { MarkdownExportMenu } from "./MarkdownExportMenu.jsx";
+import { useMarkdownDocs } from "./use-markdown-docs.js";
 
 // One configured Marked instance (highlight + math + footnotes + GFM).
 const marked = new Marked(
@@ -118,74 +124,79 @@ function fib(n) {
 `;
 
 const css = `
-.pkt-md { color: var(--text-primary); font-family: var(--font-sans); font-size: var(--text-base); line-height: 1.65; word-wrap: break-word; }
-.pkt-md > :first-child { margin-top: 0; }
-.pkt-md > :last-child { margin-bottom: 0; }
-.pkt-md h1, .pkt-md h2, .pkt-md h3, .pkt-md h4, .pkt-md h5, .pkt-md h6 {
-  font-weight: var(--weight-semibold); letter-spacing: var(--tracking-tight);
-  line-height: 1.3; margin: 1.6em 0 0.6em; color: var(--text-primary);
-}
-.pkt-md h1 { font-size: var(--text-2xl); padding-bottom: 0.3em; border-bottom: 1px solid var(--border-default); }
-.pkt-md h2 { font-size: var(--text-xl); padding-bottom: 0.3em; border-bottom: 1px solid var(--border-subtle); }
-.pkt-md h3 { font-size: var(--text-lg); }
-.pkt-md h4 { font-size: var(--text-md); }
-.pkt-md h5, .pkt-md h6 { font-size: var(--text-base); color: var(--text-secondary); }
-.pkt-md p { margin: 0.7em 0; }
-.pkt-md a { color: var(--text-accent); text-decoration: none; }
-.pkt-md a:hover { text-decoration: underline; }
-.pkt-md ul, .pkt-md ol { margin: 0.7em 0; padding-left: 1.6em; }
-.pkt-md li { margin: 0.25em 0; }
-.pkt-md li::marker { color: var(--text-tertiary); }
-.pkt-md ul.contains-task-list, .pkt-md .task-list-item { list-style: none; }
-.pkt-md .task-list-item { margin-left: -1.4em; }
-.pkt-md .task-list-item input { margin-right: 0.5em; accent-color: var(--accent); }
-.pkt-md blockquote {
-  margin: 0.9em 0; padding: 0.2em 0 0.2em 1em;
-  border-left: 3px solid var(--border-strong); color: var(--text-secondary);
-}
-.pkt-md hr { border: none; border-top: 1px solid var(--border-default); margin: 1.6em 0; }
-.pkt-md code {
-  font-family: var(--font-mono); font-size: 0.88em;
-  background: var(--surface-sunken); border: 1px solid var(--border-subtle);
-  padding: 0.12em 0.36em; border-radius: var(--radius-sm);
-}
-.pkt-md pre {
-  margin: 0.9em 0; padding: 14px 16px; overflow: auto;
-  background: var(--code-bg); border-radius: var(--radius-md);
-}
-.pkt-md pre code { background: none; border: none; padding: 0; font-size: 13px; color: var(--code-fg); line-height: 1.6; }
-.pkt-md table { border-collapse: collapse; margin: 0.9em 0; display: block; overflow-x: auto; }
-.pkt-md th, .pkt-md td { border: 1px solid var(--border-default); padding: 6px 11px; }
-.pkt-md th { background: var(--surface-sunken); font-weight: var(--weight-semibold); text-align: left; }
-.pkt-md img { max-width: 100%; border-radius: var(--radius-md); }
-.pkt-md kbd {
-  font-family: var(--font-mono); font-size: 0.85em; padding: 0.15em 0.45em;
-  background: var(--surface-sunken); border: 1px solid var(--border-default);
-  border-bottom-width: 2px; border-radius: var(--radius-sm);
-}
-.pkt-md .footnotes { margin-top: 2em; padding-top: 1em; border-top: 1px solid var(--border-subtle); font-size: var(--text-sm); color: var(--text-secondary); }
-.pkt-md .katex-display { overflow-x: auto; overflow-y: hidden; padding: 4px 0; }
-/* highlight.js classes → brand syntax tokens (no external hljs theme) */
-.pkt-md .hljs-keyword, .pkt-md .hljs-built_in, .pkt-md .hljs-type, .pkt-md .hljs-keyword { color: var(--syn-keyword); }
-.pkt-md .hljs-string, .pkt-md .hljs-attr, .pkt-md .hljs-meta-string { color: var(--syn-string); }
-.pkt-md .hljs-number, .pkt-md .hljs-literal { color: var(--syn-number); }
-.pkt-md .hljs-comment, .pkt-md .hljs-quote { color: var(--syn-comment); font-style: italic; }
-.pkt-md .hljs-title, .pkt-md .hljs-section, .pkt-md .hljs-name, .pkt-md .hljs-selector-id, .pkt-md .hljs-selector-class { color: var(--syn-key); }
-.pkt-md .hljs-attribute, .pkt-md .hljs-variable, .pkt-md .hljs-template-variable { color: var(--syn-key); }
-.pkt-md .hljs-tag, .pkt-md .hljs-punctuation { color: var(--syn-punct); }
-.pkt-md .hljs-meta { color: var(--syn-comment); }
-
 .pkt-md-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 18px 22px; }
 .pkt-md-empty { display: grid; place-items: center; flex: 1; color: var(--text-tertiary); font-size: var(--text-sm); }
 .pkt-md-drop { outline: 2px dashed var(--accent); outline-offset: -6px; }
 `;
 if (typeof document !== "undefined" && !document.getElementById("pkt-css-md")) {
-  const s = document.createElement("style"); s.id = "pkt-css-md"; s.textContent = css;
+  const s = document.createElement("style"); s.id = "pkt-css-md"; s.textContent = MARKDOWN_CSS + css;
   document.head.appendChild(s);
 }
 
+const NEW_DOC = "new";
+
+// Reopen earlier documents. Hidden until there is something to switch to.
+function DocPicker({ doc, docs }) {
+  const others = doc.docs.filter((d) => d.id !== doc.docId);
+  if (!others.length) return null;
+  const label = (d) => d.title + (d.isCopy ? " (copy)" : "") + " · " + new Date(d.updatedAt).toLocaleDateString();
+  return (
+    <Select aria-label="Saved documents" value={doc.docId}
+      onChange={(e) => (e.target.value === NEW_DOC ? docs.newDoc() : docs.openDoc(e.target.value))}
+      options={[
+        { value: doc.docId, label: docTitle(doc.content) },
+        ...others.map((d) => ({ value: d.id, label: label(d) })),
+        { value: NEW_DOC, label: "New document" },
+      ]} />
+  );
+}
+
+function SaveStatus({ doc }) {
+  if (doc.status === "failed") {
+    return (
+      <span title="Browser storage is full or blocked. Your text is still here; copy it somewhere safe.">
+        <Badge kind="danger" dot>Save failed</Badge>
+      </span>
+    );
+  }
+  if (doc.status === "saving") return <Badge>Saving...</Badge>;
+  if (doc.notice === "stale" || doc.notice === "forked") return <Badge kind="warn" dot>Edited in another tab</Badge>;
+  if (doc.status === "saved") {
+    return <span title={doc.shared ? "Also open in another tab" : "Saved in this browser"}><Badge>{doc.shared ? "Saved · open in another tab" : "Saved"}</Badge></span>;
+  }
+  return null;
+}
+
+const NOTICES = {
+  stale: "This document was changed in another tab. Your view has not been replaced.",
+  forked: "This document was also edited in another tab. Your version is kept as a separate copy.",
+  corrupt: "The saved document could not be read, so a new one was started.",
+};
+
+function DocNotice({ doc, docs }) {
+  if (!doc.notice) return null;
+  return (
+    <div role="status" style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", fontSize: "var(--text-sm)", color: "var(--text-secondary)" }}>
+      <span style={{ marginRight: 6 }}>{NOTICES[doc.notice]}</span>
+      {doc.notice === "stale" ? (
+        <>
+          <Button variant="secondary" size="sm" onClick={docs.openOther}>Load latest</Button>
+          <Button variant="ghost" size="sm" onClick={docs.keepMine}>Keep mine as a copy</Button>
+        </>
+      ) : (
+        <>
+          {doc.notice === "forked" ? <Button variant="secondary" size="sm" onClick={docs.openOther}>Open other version</Button> : null}
+          <Button variant="ghost" size="sm" onClick={docs.dismiss}>Dismiss</Button>
+        </>
+      )}
+    </div>
+  );
+}
+
 export default function MarkdownPreviewScreen() {
-  const [input, setInput] = React.useState(SAMPLE);
+  const [doc, docs] = useMarkdownDocs(SAMPLE);
+  const input = doc.content;
+  const setInput = docs.setContent;
   const [view, setView] = React.useState("Split");
   const [dragging, setDragging] = React.useState(false);
   const fileRef = React.useRef(null);
@@ -196,7 +207,9 @@ export default function MarkdownPreviewScreen() {
   const readFile = (file) => {
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = () => setInput(String(reader.result || ""));
+    const token = docs.loadToken();
+    // Ignore the file if the user switched documents while it was being read.
+    reader.onload = () => { if (docs.loadToken() === token) setInput(String(reader.result || "")); };
     reader.readAsText(file);
   };
   const onPick = (e) => { readFile(e.target.files && e.target.files[0]); e.target.value = ""; };
@@ -212,13 +225,17 @@ export default function MarkdownPreviewScreen() {
     <div style={{ display: "flex", flexDirection: "column", gap: 12, height: "100%", minHeight: 0 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
         <SegmentedControl options={["Split", "Editor", "Preview"]} value={view} onChange={setView} />
-        <span style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
+        <DocPicker doc={doc} docs={docs} />
+        <span style={{ marginLeft: "auto", display: "flex", alignItems: "center", flexWrap: "wrap", gap: 6 }}>
+          <SaveStatus doc={doc} />
           <Button variant="secondary" size="sm" icon="upload" onClick={() => fileRef.current && fileRef.current.click()}>Import .md</Button>
           <Button variant="ghost" size="sm" icon="rotate-ccw" onClick={() => setInput(SAMPLE)}>Sample</Button>
+          <MarkdownExportMenu markdown={input} render={render} />
         </span>
         <input ref={fileRef} type="file" accept=".md,.markdown,.mdx,.txt,text/markdown,text/plain"
           style={{ display: "none" }} onChange={onPick} />
       </div>
+      <DocNotice doc={doc} docs={docs} />
 
       <div style={{ flex: 1, minHeight: 0, display: "grid", gridTemplateColumns: showEditor && showPreview ? "1fr 1fr" : "1fr", gap: 14 }}>
         {showEditor ? (
@@ -237,8 +254,7 @@ export default function MarkdownPreviewScreen() {
         ) : null}
 
         {showPreview ? (
-          <Panel title="Preview" variant="raised"
-            actions={html ? <CopyButton getText={() => html} label="Copy HTML" /> : null}>
+          <Panel title="Preview" variant="raised">
             {html ? (
               <div className="pkt-md-scroll">
                 <div className="pkt-md" dangerouslySetInnerHTML={{ __html: html }} />
