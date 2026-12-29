@@ -16,6 +16,7 @@ import { docTitle } from "./markdown-docs.js";
 import { MARKDOWN_CSS } from "./markdown-css.js";
 import { MarkdownExportMenu } from "./MarkdownExportMenu.jsx";
 import { MarkdownTemplates } from "./MarkdownTemplates.jsx";
+import { MarkdownSavedDocs } from "./MarkdownSavedDocs.jsx";
 import { useMarkdownDocs } from "./use-markdown-docs.js";
 import { renderDocument, render, CODE_LANGUAGES } from "./markdown-render.js";
 import { MarkdownOutline, scrollToAnchor } from "./MarkdownOutline.jsx";
@@ -122,6 +123,7 @@ function SaveStatus({ doc }) {
     );
   }
   if (doc.status === "saving") return <Badge>Saving...</Badge>;
+  if (doc.notice === "deleted") return <Badge kind="warn" dot>Deleted</Badge>;
   if (doc.notice === "stale" || doc.notice === "forked") return <Badge kind="warn" dot>Edited in another tab</Badge>;
   if (doc.status === "saved") {
     return <span title={doc.shared ? "Also open in another tab" : "Saved in this browser"}><Badge>{doc.shared ? "Saved · open in another tab" : "Saved"}</Badge></span>;
@@ -133,6 +135,7 @@ const NOTICES = {
   stale: "This document was changed in another tab. Your view has not been replaced.",
   forked: "This document was also edited in another tab. Your version is kept as a separate copy.",
   corrupt: "The saved document could not be read, so a new one was started.",
+  deleted: "This document was deleted in another tab. Editing it will save it again.",
 };
 
 function DocNotice({ doc, docs }) {
@@ -144,6 +147,11 @@ function DocNotice({ doc, docs }) {
         <>
           <Button variant="secondary" size="sm" onClick={docs.openOther}>Load latest</Button>
           <Button variant="ghost" size="sm" onClick={docs.keepMine}>Keep mine as a copy</Button>
+        </>
+      ) : doc.notice === "deleted" ? (
+        <>
+          <Button variant="secondary" size="sm" onClick={docs.restore}>Keep it</Button>
+          <Button variant="ghost" size="sm" onClick={docs.discard}>Close it</Button>
         </>
       ) : (
         <>
@@ -162,6 +170,7 @@ export default function MarkdownPreviewScreen() {
   const [view, setView] = React.useState("Split");
   const [dragging, setDragging] = React.useState(false);
   const [picking, setPicking] = React.useState(false); // the template picker is open
+  const [managing, setManaging] = React.useState(false); // the saved-documents dialog is open
   const fileRef = React.useRef(null);
   const editorRef = React.useRef(null);
   const rootRef = React.useRef(null);
@@ -254,6 +263,10 @@ export default function MarkdownPreviewScreen() {
         <Button variant={outline ? "secondary" : "ghost"} size="sm" icon="list-tree" aria-pressed={outline}
           onClick={() => setOutline(!outline)}>Outline</Button>
         <DocPicker doc={doc} docs={docs} />
+        {doc.docs.length ? (
+          <Button variant="ghost" size="sm" icon="trash-2"
+            onClick={() => { docs.flush(); docs.refreshDocs(); setManaging(true); }}>Saved files</Button>
+        ) : null}
         <span style={{ marginLeft: "auto", display: "flex", alignItems: "center", flexWrap: "wrap", gap: 6 }}>
           <SaveStatus doc={doc} />
           <Button variant="secondary" size="sm" icon="upload" onClick={() => fileRef.current && fileRef.current.click()}>Import .md</Button>
@@ -301,6 +314,10 @@ export default function MarkdownPreviewScreen() {
           </Panel>
         ) : null}
       </div>
+      {managing ? (
+        <MarkdownSavedDocs docs={doc.docs} currentId={doc.docId} onDelete={docs.remove}
+          onDeleteAll={docs.removeAll} onClose={() => setManaging(false)} />
+      ) : null}
       {picking ? (
         <MarkdownTemplates hasContent={!!input.trim()} onInsert={insertTemplate} onClose={() => setPicking(false)} />
       ) : null}

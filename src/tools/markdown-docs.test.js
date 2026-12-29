@@ -15,6 +15,7 @@ function fakeStorage(init = {}) {
       map.set(k, v);
       if (this.onSet) this.onSet(k, v);
     },
+    removeItem: (k) => { map.delete(k); },
   };
 }
 
@@ -35,6 +36,10 @@ function openTab(session = fakeStorage()) {
       setItem(k, v) {
         local.setItem(k, v);
         tabs.forEach((t) => t.api !== api && t.live && t.api.onStorage({ key: k, newValue: v }));
+      },
+      removeItem(k) {
+        local.removeItem(k);
+        tabs.forEach((t) => t.api !== api && t.live && t.api.onStorage({ key: k, newValue: null }));
       },
     },
   });
@@ -221,5 +226,59 @@ describe("listing", () => {
     a.api.setContent("\n## Notes\nx"); b.api.setContent("  "); settle();
     expect(listDocs(local).map((d) => d.title)).toEqual(["Notes"]);
     expect(docTitle("")).toBe("Untitled");
+  });
+});
+
+describe("deleting", () => {
+  const saved = (text) => { const t = openTab(); t.api.setContent(text); settle(); return t; };
+
+  it("removes only the chosen documents", () => {
+    const a = saved("one");
+    const b = saved("two");
+    expect(b.api.remove([a.s.docId])).toBe(true);
+    expect(docCount()).toBe(1);
+    expect(b.s.docs.map((d) => d.title)).toEqual(["two"]);
+    expect(b.s.content).toBe("two");
+  });
+
+  it("does not bring back the current document, even with a save pending", () => {
+    const a = saved("one");
+    const id = a.s.docId;
+    a.api.setContent("one, edited");
+    a.api.remove([id]);
+    settle();
+    a.close();
+    expect(docCount()).toBe(0);
+    expect(a.s.docId).not.toBe(id);
+    expect(a.s).toMatchObject({ content: SAMPLE, status: "idle", docs: [] });
+  });
+
+  it("removeAll also clears blank and unreadable records, and nothing else", () => {
+    const a = saved("one");
+    a.api.setContent("");
+    settle();
+    local.setItem(DOC_PREFIX + "bad", "{");
+    local.setItem("pocket-theme", "amber");
+    saved("two").api.removeAll();
+    expect(docCount()).toBe(0);
+    expect(local.getItem("pocket-theme")).toBe("amber");
+  });
+
+  it("tells another tab, which saves its text again only on request or edit", () => {
+    const a = saved("one");
+    const b = saved("two");
+    b.api.remove([a.s.docId]);
+    a.api.flush();
+    expect(a.s).toMatchObject({ notice: "deleted", content: "one" });
+    expect(docCount()).toBe(1);
+    a.api.restore();
+    expect(a.s.notice).toBe(null);
+    expect(stored(a.s.docId)).toBe("one");
+
+    b.api.remove([a.s.docId]);
+    a.api.setContent("one!");
+    settle();
+    expect(a.s.notice).toBe(null);
+    expect(stored(a.s.docId)).toBe("one!");
   });
 });

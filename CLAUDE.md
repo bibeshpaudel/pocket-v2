@@ -235,6 +235,10 @@ own localStorage record (`pocket-md-doc:<id>`); each tab's `{tabId, docId}` live
 Never add a shared content key. Saves are revision-checked: if another tab changed the document, this tab's version is
 written to a new document (a "copy") rather than overwriting. The untouched sample is never stored.
 
+**markdown saved files** (`src/tools/MarkdownSavedDocs.jsx`, `remove()` / `removeAll()` in the store): deletes chosen or all
+`pocket-md-doc:` records after a confirm step, never flushing a document being deleted. Another tab holding a deleted document
+shows a `deleted` notice and only saves it again on "Keep it" or an edit.
+
 **markdown toolbar** (`src/tools/MarkdownEditor.jsx` UI + `markdown-format.js` engine, unit-tested): the engine is pure
 (text, selection) → one `{from, to, insert, start, end}` edit, applied to the textarea with `execCommand("insertText")`
 so the browser's own undo history covers toolbar actions and typing. Don't set the text through React state for edits

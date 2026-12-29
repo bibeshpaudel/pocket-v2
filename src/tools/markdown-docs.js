@@ -61,6 +61,18 @@ export function listDocs(storage) {
   return docs.sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
+// Every stored document key, including blank and unreadable ones that listDocs() hides.
+export function storedIds(storage) {
+  const ids = [];
+  try {
+    for (let i = 0; i < storage.length; i++) {
+      const key = storage.key(i);
+      if (key && key.startsWith(DOC_PREFIX)) ids.push(key.slice(DOC_PREFIX.length));
+    }
+  } catch (e) { /* storage blocked */ }
+  return ids;
+}
+
 // Edits that could not be saved when the tool was closed; kept until this page unloads.
 const unsaved = new Map();
 // Session fallback for when sessionStorage is blocked.
@@ -70,7 +82,8 @@ let memorySession = null;
  * One tab's editing session. State:
  *   status   "idle" (untouched sample) | "saving" | "saved" | "failed"
  *   notice   null | "stale" (same doc changed elsewhere) | "forked" (our edits moved to a
- *            copy) | "corrupt" (saved data unreadable; left in place)
+ *            copy) | "corrupt" (saved data unreadable; left in place) | "deleted" (removed
+ *            in another tab; editing saves it again)
  *   shared   the same document is open in another tab right now
  */
 export function createDocSession({ local, session, channel = null, sample = "" }) {
@@ -147,6 +160,7 @@ export function createDocSession({ local, session, channel = null, sample = "" }
     baseRev = doc.rev;
     ownsBase = true;
     savedContent = doc.content;
+    if (state.notice === "deleted") set({ notice: null });
     return true;
   }
 
@@ -205,7 +219,9 @@ export function createDocSession({ local, session, channel = null, sample = "" }
 
   // Compare against storage. `incoming` is the record from a storage event, if any.
   function check(incoming) {
-    const cur = readDoc(local, state.docId).doc;
+    const found = readDoc(local, state.docId);
+    const cur = found.doc;
+    if (found.missing && baseRev) { set({ notice: "deleted" }); return; }
     if (!cur || cur.rev === baseRev) return;
     if (cur.content === state.content) { adopt(cur); return; }
     // Two tabs can write at the same instant without seeing each other. If the other write
@@ -216,7 +232,13 @@ export function createDocSession({ local, session, channel = null, sample = "" }
   }
 
   function onStorage(e) {
-    if (e.key !== DOC_PREFIX + state.docId || e.newValue == null) return;
+    if (!e.key || !e.key.startsWith(DOC_PREFIX)) return;
+    if (e.newValue == null) {
+      set({ docs: listDocs(local) });
+      if (e.key === DOC_PREFIX + state.docId) check();
+      return;
+    }
+    if (e.key !== DOC_PREFIX + state.docId) return;
     const incoming = parseDoc(e.newValue, state.docId);
     if (incoming) check(incoming);
   }
@@ -245,6 +267,31 @@ export function createDocSession({ local, session, channel = null, sample = "" }
     return true;
   }
 
+  // Leave the current document for a new one, dropping whatever is in the editor.
+  function discard() {
+    cancelTimer();
+    post("close");
+    load(newId());
+    post("open");
+  }
+
+  // Permanently delete documents. If this tab's document is among them it moves to a new one,
+  // without saving first. Returns false if any could not be removed.
+  function remove(ids) {
+    let ok = true;
+    const gone = new Set();
+    for (const id of ids) {
+      try { local.removeItem(DOC_PREFIX + id); } catch (e) { ok = false; continue; }
+      unsaved.delete(id);
+      gone.add(id);
+    }
+    const forkedFromGone = gone.has(otherId);
+    if (forkedFromGone) otherId = null;
+    if (gone.has(state.docId)) discard();
+    else set({ docs: listDocs(local), ...(forkedFromGone && state.notice === "forked" ? { notice: null } : null) });
+    return ok;
+  }
+
   const existing = readSession();
   tabId = existing ? existing.tabId : newId();
   load(existing ? existing.docId : newId());
@@ -256,6 +303,15 @@ export function createDocSession({ local, session, channel = null, sample = "" }
     flush,
     openDoc,
     newDoc: () => openDoc(newId()),
+    remove,
+    // Includes this tab's document and records the picker doesn't list.
+    removeAll: () => remove([...new Set([...storedIds(local), state.docId])]),
+    discard,
+    // "deleted": store this tab's text again.
+    restore() {
+      if (write(state.docId, null)) set({ status: "saved", docs: listDocs(local) });
+      else set({ status: "failed" });
+    },
     // "stale": discard nothing, show the newer version. "forked": go to the original document.
     openOther: () => openDoc(state.notice === "forked" && otherId ? otherId : state.docId),
     keepMine: () => fork("forked"),

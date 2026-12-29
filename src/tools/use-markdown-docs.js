@@ -8,7 +8,7 @@ import { createDocSession } from "./markdown-docs.js";
 function storageOf(name) {
   try { if (window[name]) return window[name]; } catch (e) { /* blocked */ }
   const fail = () => { throw new Error(name + " unavailable"); };
-  return { length: 0, key: () => null, getItem: fail, setItem: fail };
+  return { length: 0, key: () => null, getItem: fail, setItem: fail, removeItem: fail };
 }
 
 // The channel outlives the session so StrictMode's mount/unmount/mount can reuse it.
