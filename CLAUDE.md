@@ -241,6 +241,12 @@ so the browser's own undo history covers toolbar actions and typing. Don't set t
 (that breaks undo). The editor is keyed by `docs.loadToken()` so history never crosses documents, and stays mounted
 (hidden) in Preview view. Shortcuts only act while the textarea has focus, where Ctrl/⌘+K means "insert link", not the palette.
 
+**markdown find & replace** (`src/tools/MarkdownFind.jsx` UI hook + `markdown-find.js` engine, unit-tested): Ctrl/⌘+F is
+bound by a window listener in `MarkdownPreview.jsx`, so it only exists while that tool is mounted. Highlights are an
+invisible copy of the text behind the transparent textarea; replacements go through the editor's `apply()` (native undo),
+and Replace all is one edit. Inserting over ~400 lines through `execCommand` freezes the tab, so larger Replace alls write
+directly and keep their own undo record (`history()`); that write drops the native history of earlier edits. Never touch the preview DOM.
+
 **markdown export** (`src/tools/MarkdownExportMenu.jsx` UI + `markdown-export.js` engine; `markdown-docx.js` and
 `markdown-math.js` for Word): Export menu with .md/.html/.pdf/.png/.docx downloads and rich/plain/Markdown/HTML copy. All
 of it consumes the previewer's own `render()` output, and `markdown-css.js` is shared by preview and exports, so style

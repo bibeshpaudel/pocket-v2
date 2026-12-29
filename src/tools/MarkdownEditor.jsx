@@ -11,6 +11,7 @@ import {
   activeFormats, toggleInline, toggleHeading, toggleList, toggleQuote, insertRule,
   setCodeBlock, removeCodeBlock, insertTable, insertLink, linkAt,
 } from "./markdown-format.js";
+import { useMarkdownFind } from "./MarkdownFind.jsx";
 
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 const MOD = isMac ? "⌘" : "Ctrl+";
@@ -227,7 +228,8 @@ function TablePicker({ onPick }) {
   );
 }
 
-/** `ref.current.replace(text)` swaps the whole document (undoable where practical). */
+/** `ref.current.replace(text)` swaps the whole document (undoable where practical);
+    `ref.current.find()` opens Find and Replace. */
 export const MarkdownEditor = React.forwardRef(function MarkdownEditor(
   { value, onChange, languages, placeholder, style }, ref
 ) {
@@ -269,7 +271,15 @@ export const MarkdownEditor = React.forwardRef(function MarkdownEditor(
     track();
   };
 
+  // Offsets refer to the textarea's text, which always uses "\n".
+  const text = React.useMemo(() => value.replace(/\r\n?/g, "\n"), [value]);
+  const find = useMarkdownFind({ text, area, apply, onChange });
+
   React.useImperativeHandle(ref, () => ({
+    find() {
+      setPop(null);
+      find.show();
+    },
     replace(text) {
       const el = area();
       const next = text.replace(/\r\n?/g, "\n");
@@ -286,8 +296,6 @@ export const MarkdownEditor = React.forwardRef(function MarkdownEditor(
     },
   }));
 
-  // Offsets refer to the textarea's text, which always uses "\n".
-  const text = React.useMemo(() => value.replace(/\r\n?/g, "\n"), [value]);
   const formats = React.useMemo(
     () => (selection && selection.end <= text.length ? activeFormats(text, selection.start, selection.end) : {}),
     [text, selection]
@@ -317,7 +325,7 @@ export const MarkdownEditor = React.forwardRef(function MarkdownEditor(
     if (id === "undo" || id === "redo") {
       setPop(null);
       el.focus({ preventScroll: true });
-      document.execCommand(id);
+      if (!find.history(id)) document.execCommand(id);
       track();
       return;
     }
@@ -343,6 +351,15 @@ export const MarkdownEditor = React.forwardRef(function MarkdownEditor(
     e.preventDefault();
     e.stopPropagation(); // Ctrl+K would otherwise also open the command palette
     run(id, barRef.current.querySelector(`[data-id="${id}"]`));
+  };
+
+  // Keys that reach the editor from the textarea, toolbar or find panel.
+  const onRootKeyDown = (e) => {
+    if (e.key === "Escape" && find.isOpen) { e.preventDefault(); find.hide(); return; }
+    const key = e.key.toLowerCase();
+    if (!(isMac ? e.metaKey : e.ctrlKey) || e.altKey || e.target.tagName === "INPUT") return;
+    const dir = key === "z" ? (e.shiftKey ? "redo" : "undo") : key === "y" ? "redo" : null;
+    if (dir && find.history(dir)) e.preventDefault();
   };
 
   const isOn = (it) => (it.id === "heading" ? !!formats.heading : it.on ? !!formats[it.on] : false);
@@ -412,7 +429,8 @@ export const MarkdownEditor = React.forwardRef(function MarkdownEditor(
   };
 
   return (
-    <div ref={rootRef} style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0, ...style }}>
+    <div ref={rootRef} style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0, ...style }}
+      onKeyDown={onRootKeyDown}>
       <div className="pkt-mdt" role="toolbar" aria-label="Formatting" ref={barRef}>
         {ITEMS.slice(0, shown).map((it, i) => (
           <React.Fragment key={it.id}>
@@ -429,10 +447,16 @@ export const MarkdownEditor = React.forwardRef(function MarkdownEditor(
             onMouseDown={keepSelection} onClick={(e) => run("more", e.currentTarget)} />
         ) : null}
       </div>
-      <Textarea key={epoch} bare value={value} placeholder={placeholder} aria-label="Markdown source"
-        onChange={(e) => { onChange(e.target.value); track(); }}
-        onSelect={track} onKeyDown={onKeyDown}
-        style={{ flex: 1, padding: "12px 14px", minHeight: 0 }} />
+      {find.panel}
+      <div style={{ position: "relative", display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}>
+        {find.marks}
+        <Textarea key={epoch} bare value={value} placeholder={placeholder} aria-label="Markdown source"
+          onChange={(e) => { onChange(e.target.value); track(); find.edited(); }}
+          onSelect={track} onKeyDown={onKeyDown}
+          onMouseUp={(e) => find.moveTo(e.currentTarget.selectionStart)}
+          onKeyUp={(e) => { if (e.key.startsWith("Arrow")) find.moveTo(e.currentTarget.selectionStart); }}
+          style={{ position: "relative", flex: 1, padding: "12px 14px", minHeight: 0 }} />
+      </div>
       {pop ? (
         <Popover anchor={pop.anchor} label={pop.kind === "more" ? "More formatting" : "Formatting options"} onClose={closePop}>
           {popup()}
