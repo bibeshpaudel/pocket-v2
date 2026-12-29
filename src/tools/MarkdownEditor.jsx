@@ -30,6 +30,8 @@ const HEADINGS = [
 ];
 
 const GROUPS = [
+  // First, so it never drops into the overflow menu.
+  [{ id: "templates", icon: "layout-template", label: "Templates", popup: true }],
   [
     { id: "undo", icon: "undo-2", label: "Undo", keys: MOD + "Z" },
     { id: "redo", icon: "redo-2", label: "Redo", keys: MOD + SHIFT + "Z" },
@@ -232,7 +234,7 @@ function TablePicker({ onPick }) {
     `ref.current.edit(edit)` applies one formatting-engine edit; `ref.current.goToLine(n, focus)`
     moves the cursor to the end of a line; `ref.current.find()` opens Find and Replace. */
 export const MarkdownEditor = React.forwardRef(function MarkdownEditor(
-  { value, onChange, languages, placeholder, style }, ref
+  { value, onChange, onTemplates, languages, placeholder, style }, ref
 ) {
   const rootRef = React.useRef(null);
   const barRef = React.useRef(null);
@@ -343,6 +345,11 @@ export const MarkdownEditor = React.forwardRef(function MarkdownEditor(
   const run = (id, anchor, arg) => {
     const el = area();
     const { selectionStart: s, selectionEnd: e, value: v } = el;
+    if (id === "templates") {
+      setPop(null);
+      onTemplates();
+      return;
+    }
     if (id === "undo" || id === "redo") {
       setPop(null);
       el.focus({ preventScroll: true });

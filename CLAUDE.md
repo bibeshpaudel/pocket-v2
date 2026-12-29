@@ -241,6 +241,11 @@ so the browser's own undo history covers toolbar actions and typing. Don't set t
 (that breaks undo). The editor is keyed by `docs.loadToken()` so history never crosses documents, and stays mounted
 (hidden) in Preview view. Shortcuts only act while the textarea has focus, where Ctrl/⌘+K means "insert link", not the palette.
 
+**markdown templates** (`src/tools/MarkdownTemplates.jsx` picker + `markdown-templates.js` registry, unit-tested): bodies
+are plain `.md` files in `src/tools/markdown-templates/` (imported `?raw`); to add one, drop a file there and add a registry
+entry. Avoid `$` in them (the renderer reads it as math). Insertion goes through the editor's `replace()`, after the modal
+closes (the page is inert while it is open), and non-blank documents ask for confirmation first.
+
 **markdown find & replace** (`src/tools/MarkdownFind.jsx` UI hook + `markdown-find.js` engine, unit-tested): Ctrl/⌘+F is
 bound by a window listener in `MarkdownPreview.jsx`, so it only exists while that tool is mounted. Highlights are an
 invisible copy of the text behind the transparent textarea; replacements go through the editor's `apply()` (native undo),

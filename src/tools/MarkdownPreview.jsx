@@ -15,6 +15,7 @@ import { Badge } from "../../Pocket Design System/components/core/Badge.jsx";
 import { docTitle } from "./markdown-docs.js";
 import { MARKDOWN_CSS } from "./markdown-css.js";
 import { MarkdownExportMenu } from "./MarkdownExportMenu.jsx";
+import { MarkdownTemplates } from "./MarkdownTemplates.jsx";
 import { useMarkdownDocs } from "./use-markdown-docs.js";
 import { renderDocument, render, CODE_LANGUAGES } from "./markdown-render.js";
 import { MarkdownOutline, scrollToAnchor } from "./MarkdownOutline.jsx";
@@ -158,6 +159,7 @@ export default function MarkdownPreviewScreen() {
   const setInput = docs.setContent;
   const [view, setView] = React.useState("Split");
   const [dragging, setDragging] = React.useState(false);
+  const [picking, setPicking] = React.useState(false); // the template picker is open
   const fileRef = React.useRef(null);
   const editorRef = React.useRef(null);
   const rootRef = React.useRef(null);
@@ -199,6 +201,11 @@ export default function MarkdownPreviewScreen() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+
+  const insertTemplate = (text) => {
+    replaceAll(text);
+    if (scroller) scroller.scrollTop = 0;
+  };
 
   const showEditor = view !== "Preview";
   const showPreview = view !== "Editor";
@@ -271,6 +278,7 @@ export default function MarkdownPreviewScreen() {
               style={{ flex: 1, minWidth: 0 }}>
               {/* Keyed per loaded document: undo must never cross documents. */}
               <MarkdownEditor key={docs.loadToken()} ref={editorRef} value={input} onChange={setInput}
+                onTemplates={() => setPicking(true)}
                 languages={CODE_LANGUAGES} placeholder="Type or drop a .md file here…" />
             </Panel>
           </div>
@@ -287,6 +295,9 @@ export default function MarkdownPreviewScreen() {
           </Panel>
         ) : null}
       </div>
+      {picking ? (
+        <MarkdownTemplates hasContent={!!input.trim()} onInsert={insertTemplate} onClose={() => setPicking(false)} />
+      ) : null}
     </div>
   );
 }
