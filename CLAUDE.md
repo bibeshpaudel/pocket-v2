@@ -235,6 +235,12 @@ own localStorage record (`pocket-md-doc:<id>`); each tab's `{tabId, docId}` live
 Never add a shared content key. Saves are revision-checked: if another tab changed the document, this tab's version is
 written to a new document (a "copy") rather than overwriting. The untouched sample is never stored.
 
+**markdown toolbar** (`src/tools/MarkdownEditor.jsx` UI + `markdown-format.js` engine, unit-tested): the engine is pure
+(text, selection) → one `{from, to, insert, start, end}` edit, applied to the textarea with `execCommand("insertText")`
+so the browser's own undo history covers toolbar actions and typing. Don't set the text through React state for edits
+(that breaks undo). The editor is keyed by `docs.loadToken()` so history never crosses documents, and stays mounted
+(hidden) in Preview view. Shortcuts only act while the textarea has focus, where Ctrl/⌘+K means "insert link", not the palette.
+
 **markdown export** (`src/tools/MarkdownExportMenu.jsx` UI + `markdown-export.js` engine; `markdown-docx.js` and
 `markdown-math.js` for Word): Export menu with .md/.html/.pdf/.png/.docx downloads and rich/plain/Markdown/HTML copy. All
 of it consumes the previewer's own `render()` output, and `markdown-css.js` is shared by preview and exports, so style
