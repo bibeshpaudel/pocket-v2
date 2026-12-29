@@ -258,6 +258,13 @@ single parse. Heading ids (GitHub-style slugs, `-1` for duplicates) are added **
 ids like `title`. The TOC lives between `<!-- toc -->` and `<!-- /toc -->` and is only written when the user clicks.
 In-page `#` links are intercepted so they scroll the preview without touching the router's URL.
 
+**markdown scroll sync** (`src/tools/use-scroll-sync.js` + `markdown-sync.js` engine, unit-tested; toolbar toggle, on by
+default, `pocket-md-scroll-sync`; separate from the outline's "Move editor cursor"): the preview calls
+`renderDocument(md, { positions: true })`, which adds `data-md-pos` (source line) to blocks; exports don't pass it.
+Those lines are paired with textarea offsets (`lineTops`) and interpolated. Call `lead()` before smooth-scrolling the
+preview from code, or the editor side can take over and cut the animation short. `marked-walk.js` replaces Marked's
+quadratic `walkTokens` on the renderer's instance (its test compares the two; run it after upgrading `marked`).
+
 **markdown export** (`src/tools/MarkdownExportMenu.jsx` UI + `markdown-export.js` engine; `markdown-docx.js` and
 `markdown-math.js` for Word): Export menu with .md/.html/.pdf/.png/.docx downloads and rich/plain/Markdown/HTML copy. All
 of it consumes the previewer's own `render()` output, and `markdown-css.js` is shared by preview and exports, so style

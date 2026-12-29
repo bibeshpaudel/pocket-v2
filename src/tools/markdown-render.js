@@ -8,6 +8,8 @@ import markedFootnote from "marked-footnote";
 import hljs from "highlight.js/lib/common";
 import DOMPurify from "dompurify";
 import { createSlugger, escapeLabel, locateHeadings } from "./markdown-outline.js";
+import { listItemLines } from "./markdown-sync.js";
+import { walkTokens } from "./marked-walk.js";
 
 // One configured Marked instance (highlight + math + footnotes + GFM).
 const marked = new Marked(
@@ -21,12 +23,47 @@ const marked = new Marked(
 );
 marked.use(markedKatex({ throwOnError: false, nonStandard: true }));
 marked.use(markedFootnote());
+marked.walkTokens = walkTokens; // the library's is quadratic (see marked-walk.js)
 
-let lexed = { text: "", toc: null }; // the document being parsed, for the hook below
+let lexed = { text: "", toc: null, positions: false }; // the document being parsed, for the hook below
+
+// Tokens that put nothing on the page where they are written.
+const unplaced = (t) => t.line === undefined || /^(space|def|footnote|footnotes)$/.test(t.type)
+  || (t.type === "html" && /^\s*<!--[\s\S]*-->\s*$/.test(t.raw));
+
+// An empty span ahead of each block, carrying its source line (and those of its list items).
+// Spliced in place: the footnote extension holds on to this array.
+function markPositions(tokens) {
+  for (let i = tokens.length - 1; i >= 0; i--) {
+    const token = tokens[i];
+    if (unplaced(token)) continue;
+    const items = listItemLines(token.raw).map((n) => token.line + n);
+    const text = `<span data-md-mark="${token.line}" data-md-items="${items.join(",")}"></span>`;
+    tokens.splice(i, 0, { type: "html", block: true, raw: "", text });
+  }
+}
+
+// Moves each marker's lines onto the elements it precedes, then removes it.
+function applyPositions(root, source) {
+  const put = (el, line) => { if (source[line] !== undefined) el.setAttribute("data-md-pos", source[line]); };
+  root.querySelectorAll("span[data-md-mark]").forEach((marker) => {
+    const el = marker.nextElementSibling;
+    const line = Number(marker.getAttribute("data-md-mark"));
+    const lines = (marker.getAttribute("data-md-items") || "").split(",");
+    marker.remove();
+    if (!el || el.hasAttribute("data-md-mark")) return;
+    put(el, line);
+    const items = el.querySelectorAll("li");
+    if (items.length === lines.length) items.forEach((li, i) => put(li, Number(lines[i])));
+    // A table's header is its first line; the delimiter row sits between it and the body.
+    if (el.localName === "table") el.querySelectorAll("tbody tr").forEach((tr, i) => put(tr, line + i + 2));
+  });
+}
 marked.use({
   hooks: {
     processAllTokens(tokens) {
       lexed.toc = locateHeadings(tokens, lexed.text).toc;
+      if (lexed.positions) markPositions(tokens);
       return tokens;
     },
   },
@@ -100,12 +137,15 @@ function headingText(node) {
   return { text: parts.map((p) => p.text).join(""), label: parts.map((p) => p.label).join("") };
 }
 
-/** → { html, headings: [{ id, level, text, label, line?, inToc }], toc: { start, end } | null } */
-export function renderDocument(md) {
+/** → { html, headings: [{ id, level, text, label, line?, inToc }], toc: { start, end } | null }.
+    `positions` adds data-md-pos (source line) to blocks, for the preview's scroll sync. */
+export function renderDocument(md, { positions = false } = {}) {
   if (!md.trim()) return { html: "", headings: [], toc: null };
   const { text, source } = ensureMathBlocks(md);
-  lexed = { text, toc: null };
+  lexed = { text, toc: null, positions };
   const root = DOMPurify.sanitize(marked.parse(text), { RETURN_DOM: true });
+
+  if (positions) applyPositions(root, source);
 
   // Ids are added after sanitizing, which would drop ones such as "title" or "links".
   const slug = createSlugger(Array.from(root.querySelectorAll("[id]"), (el) => el.id));
