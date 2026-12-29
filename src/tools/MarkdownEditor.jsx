@@ -31,7 +31,10 @@ const HEADINGS = [
 
 const GROUPS = [
   // First, so it never drops into the overflow menu.
-  [{ id: "templates", icon: "layout-template", label: "Templates", popup: true }],
+  [
+    { id: "templates", icon: "layout-template", label: "Templates", popup: true },
+    { id: "sync", icon: "arrow-up-down", label: "Sync editor and preview scrolling", toggle: true },
+  ],
   [
     { id: "undo", icon: "undo-2", label: "Undo", keys: MOD + "Z" },
     { id: "redo", icon: "redo-2", label: "Redo", keys: MOD + SHIFT + "Z" },
@@ -234,7 +237,7 @@ function TablePicker({ onPick }) {
     `ref.current.edit(edit)` applies one formatting-engine edit; `ref.current.goToLine(n, focus)`
     moves the cursor to the end of a line; `ref.current.find()` opens Find and Replace. */
 export const MarkdownEditor = React.forwardRef(function MarkdownEditor(
-  { value, onChange, onTemplates, languages, placeholder, style }, ref
+  { value, onChange, onTemplates, syncScroll, onSyncScroll, languages, placeholder, style }, ref
 ) {
   const rootRef = React.useRef(null);
   const barRef = React.useRef(null);
@@ -350,6 +353,11 @@ export const MarkdownEditor = React.forwardRef(function MarkdownEditor(
       onTemplates();
       return;
     }
+    if (id === "sync") {
+      setPop(null);
+      onSyncScroll(!syncScroll);
+      return;
+    }
     if (id === "undo" || id === "redo") {
       setPop(null);
       el.focus({ preventScroll: true });
@@ -390,7 +398,7 @@ export const MarkdownEditor = React.forwardRef(function MarkdownEditor(
     if (dir && find.history(dir)) e.preventDefault();
   };
 
-  const isOn = (it) => (it.id === "heading" ? !!formats.heading : it.on ? !!formats[it.on] : false);
+  const isOn = (it) => (it.id === "sync" ? syncScroll : it.id === "heading" ? !!formats.heading : it.on ? !!formats[it.on] : false);
   const isDisabled = (it) => it.id === "edit-link" && !formats.link && !formats.image;
   const title = (it) => (it.keys ? `${it.label} (${it.keys})` : it.label);
 
@@ -449,7 +457,7 @@ export const MarkdownEditor = React.forwardRef(function MarkdownEditor(
             <MenuItem key={h.level} role="menuitemradio" aria-checked={formats.heading === h.level}
               icon={h.icon} label={"Heading " + h.level} onClick={() => run("level", null, h.level)} />
           ))
-          : [<MenuItem key={it.id} role={it.on ? "menuitemcheckbox" : "menuitem"} aria-checked={it.on ? isOn(it) : undefined}
+          : [<MenuItem key={it.id} role={it.on || it.toggle ? "menuitemcheckbox" : "menuitem"} aria-checked={it.on || it.toggle ? isOn(it) : undefined}
               icon={it.icon} label={it.label} keys={it.keys} disabled={isDisabled(it)}
               onClick={() => run(it.id, anchor)} />]))}
       </div>
@@ -465,7 +473,7 @@ export const MarkdownEditor = React.forwardRef(function MarkdownEditor(
             {i && ITEMS[i - 1].group !== it.group ? <span className="pkt-mdt-div" aria-hidden="true" /> : null}
             <IconButton size="sm" data-id={it.id} label={it.label} title={title(it)}
               icon={it.id === "heading" && formats.heading ? HEADINGS[formats.heading - 1].icon : it.icon}
-              active={isOn(it)} aria-pressed={it.on ? isOn(it) : undefined}
+              active={isOn(it)} aria-pressed={it.on || it.toggle ? isOn(it) : undefined}
               aria-haspopup={it.popup ? "dialog" : undefined} disabled={isDisabled(it)}
               onMouseDown={keepSelection} onClick={(e) => run(it.id, e.currentTarget)} />
           </React.Fragment>

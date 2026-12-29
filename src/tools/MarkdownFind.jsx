@@ -53,17 +53,58 @@ if (typeof document !== "undefined" && !document.getElementById("pkt-css-mdf")) 
   document.head.appendChild(s);
 }
 
-/** Scroll offset that puts the line holding `position` at the top of the textarea `el`. */
-export function textTop(el, position) {
+// An off-screen element that wraps text exactly as the textarea `el` does.
+function mirrorOf(el) {
   const style = window.getComputedStyle(el);
   const mirror = document.createElement("div");
   for (const key of COPIED_STYLES) mirror.style[key] = style[key];
   Object.assign(mirror.style, { position: "absolute", visibility: "hidden", boxSizing: "border-box", width: el.clientWidth + "px", paddingBottom: "0" });
-  mirror.textContent = el.value.slice(0, position) + " "; // wraps exactly as the textarea does
+  return { mirror, style };
+}
+
+/** Scroll offset that puts the line holding `position` at the top of the textarea `el`. */
+export function textTop(el, position) {
+  const { mirror, style } = mirrorOf(el);
+  mirror.textContent = el.value.slice(0, position) + " ";
   document.body.appendChild(mirror);
   const top = mirror.offsetHeight - (parseFloat(style.lineHeight) || 20) - (parseFloat(style.paddingTop) || 0);
   mirror.remove();
   return Math.max(0, top);
+}
+
+// Wrapped height of each distinct source line, for one width and font. A line wraps the same
+// wherever it sits, so after an edit only the lines that are new need laying out.
+const heights = new Map();
+let measuredFor = "";
+const HEIGHTS_LIMIT = 100000;
+// A font arriving late changes how lines wrap.
+if (typeof document !== "undefined") document.fonts?.addEventListener("loadingdone", () => heights.clear());
+
+/** textTop for many 0-based line numbers, with at most one layout. */
+export function lineTops(el, lines) {
+  if (!lines.length) return [];
+  const { mirror, style } = mirrorOf(el);
+  const signature = el.clientWidth + "|" + COPIED_STYLES.map((key) => style[key]).join("|");
+  if (signature !== measuredFor || heights.size > HEIGHTS_LIMIT) heights.clear();
+  measuredFor = signature;
+
+  const above = el.value.split("\n").slice(0, lines.reduce((max, line) => Math.max(max, line), 0));
+  const unknown = Array.from(new Set(above)).filter((text) => !heights.has(text));
+  if (unknown.length) {
+    const rows = unknown.map((text) => {
+      const row = mirror.appendChild(document.createElement("div"));
+      row.textContent = text || " "; // an empty line is still one row high
+      return row;
+    });
+    document.body.appendChild(mirror);
+    // Not offsetHeight: rounding each line would add up over thousands of them.
+    rows.forEach((row, i) => heights.set(unknown[i], row.getBoundingClientRect().height));
+    mirror.remove();
+  }
+
+  const tops = [0];
+  for (const text of above) tops.push(tops[tops.length - 1] + heights.get(text));
+  return lines.map((line) => tops[line]);
 }
 
 function marked(text, matches, current) {

@@ -20,6 +20,7 @@ import { useMarkdownDocs } from "./use-markdown-docs.js";
 import { renderDocument, render, CODE_LANGUAGES } from "./markdown-render.js";
 import { MarkdownOutline, scrollToAnchor } from "./MarkdownOutline.jsx";
 import { tocEdit } from "./markdown-outline.js";
+import { useScrollSync } from "./use-scroll-sync.js";
 
 const SAMPLE = `# Markdown Previewer
 
@@ -81,6 +82,7 @@ const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigat
 const NEW_DOC = "new";
 const OUTLINE_KEY = "pocket-md-outline";
 const SYNC_KEY = "pocket-md-outline-sync";
+const SCROLL_KEY = "pocket-md-scroll-sync";
 const isNarrow = () => window.matchMedia("(max-width: 760px)").matches;
 
 // A remembered on/off setting.
@@ -167,10 +169,12 @@ export default function MarkdownPreviewScreen() {
   const [scroller, setScroller] = React.useState(null); // the preview's scrolling element
   const [outline, setOutline] = useStoredFlag(OUTLINE_KEY, false);
   const [sync, setSync] = useStoredFlag(SYNC_KEY, true);
+  const [syncScroll, setSyncScroll] = useStoredFlag(SCROLL_KEY, true);
   const replaceAll = (text) => editorRef.current.replace(text);
 
   const deferred = React.useDeferredValue(input);
-  const { html, headings, toc } = React.useMemo(() => renderDocument(deferred), [deferred]);
+  const { html, headings, toc } = React.useMemo(() => renderDocument(deferred, { positions: true }), [deferred]);
+  const scrollSync = useScrollSync(gridRef, { enabled: syncScroll, content: html, layout: { view, outline } });
 
   const readFile = (file) => {
     if (!file) return;
@@ -211,6 +215,7 @@ export default function MarkdownPreviewScreen() {
   const showPreview = view !== "Editor";
 
   const goTo = (heading, focus) => {
+    scrollSync.lead(); // the preview's smooth scroll must not be cut short by the editor's jump
     if (scroller && scrollToAnchor(scroller, heading.id)) {
       // Stacked panels on narrow screens: bring the preview itself into view too.
       if (isNarrow()) gridRef.current.scrollTo({ top: scroller.closest(".pkt-panel").offsetTop, behavior: "smooth" });
@@ -279,6 +284,7 @@ export default function MarkdownPreviewScreen() {
               {/* Keyed per loaded document: undo must never cross documents. */}
               <MarkdownEditor key={docs.loadToken()} ref={editorRef} value={input} onChange={setInput}
                 onTemplates={() => setPicking(true)}
+                syncScroll={syncScroll} onSyncScroll={setSyncScroll}
                 languages={CODE_LANGUAGES} placeholder="Type or drop a .md file here…" />
             </Panel>
           </div>

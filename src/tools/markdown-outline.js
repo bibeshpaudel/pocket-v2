@@ -50,7 +50,7 @@ const headingsIn = (token, out = []) => {
 
 /**
  * Walks marked's top-level tokens alongside the text they were lexed from. Sets `line` (0-based)
- * on every heading token it can place and `inToc` on those inside the TOC markers.
+ * on every top-level token and heading token it can place and `inToc` on those inside the TOC markers.
  * → { toc: { start, end } | null } as line numbers of the two marker lines.
  */
 export function locateHeadings(tokens, text) {
@@ -71,6 +71,7 @@ export function locateHeadings(tokens, text) {
     if (at === -1) continue;
     cursor = at + token.raw.length;
     const line = lineAt(at + token.raw.indexOf(firstLine(token.raw)));
+    token.line = line;
 
     if (token.type === "html") {
       const mark = token.raw.trim();
