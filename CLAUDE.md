@@ -230,11 +230,25 @@ Copy-JSON / Download produce a structured report. The only network feature — p
 proxy flag via freeipapi.com (fallback ipapi.co) — is opt-in behind a button and marked with a
 "network" badge; everything else stays local, so the tool itself is badged Local.
 
+**markdown autosave** (`src/tools/markdown-docs.js` engine, unit-tested, + `use-markdown-docs.js` React hook): each document is its
+own localStorage record (`pocket-md-doc:<id>`); each tab's `{tabId, docId}` lives in sessionStorage (`pocket-md-session`).
+Never add a shared content key. Saves are revision-checked: if another tab changed the document, this tab's version is
+written to a new document (a "copy") rather than overwriting. The untouched sample is never stored.
+
+**markdown export** (`src/tools/MarkdownExportMenu.jsx` UI + `markdown-export.js` engine; `markdown-docx.js` and
+`markdown-math.js` for Word): Export menu with .md/.html/.pdf/.png/.docx downloads and rich/plain/Markdown/HTML copy. All
+of it consumes the previewer's own `render()` output, and `markdown-css.js` is shared by preview and exports, so style
+changes go there. The export theme (`pocket-md-export-theme`) is independent of the app: `readTokens(mode)` resolves design
+tokens to literal values, so never hard-code colours. Layout happens in a script-less off-screen iframe that must be
+removed in a `finally`. PDF = browser print; PNG = SVG `foreignObject` → canvas, and very long documents become a .zip of
+slices (canvas size limits); DOCX = hand-written WordprocessingML zipped with `jszip` (MathML → native Word equations).
+Rich copy always uses light colours and inline styles only, because paste targets drop stylesheets.
+
 Extra deps installed: `blueimp-md5`, `hash-wasm`, `qrcode`, `react-router-dom`, `heic-to` +
 `heic2any` (HEIC decode for the image tools — `heic-to` primary, `heic2any` fallback; both lazy,
 own chunks), `@peculiar/x509`@^1 (cert-inspector X.509 parsing, lazy chunk), `mermaid` (mermaid editor, lazy
 chunk), `pdfjs-dist` (pdf-to-text) + `pdf-lib` (merge-pdfs) + `mammoth` (word-to-pdf via print engine),
-`js-yaml` (json-yaml, lazy chunk) —
+`js-yaml` (json-yaml, lazy chunk), `jszip` (markdown .docx / image-slice export, lazy chunk) —
 all lazy chunks; markdown tool uses
 `marked` + `marked-katex-extension` + `marked-highlight` + `marked-footnote` + `katex` +
 `highlight.js` + `dompurify` (all in the lazy `MarkdownPreview` chunk, ~160 kB gzip — only loads
