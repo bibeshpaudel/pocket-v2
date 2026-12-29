@@ -133,6 +133,7 @@ if (typeof document !== "undefined" && !document.getElementById("pkt-css-md")) {
   document.head.appendChild(s);
 }
 
+const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 const CODE_LANGUAGES = hljs.listLanguages();
 const NEW_DOC = "new";
 
@@ -202,6 +203,7 @@ export default function MarkdownPreviewScreen() {
   const [dragging, setDragging] = React.useState(false);
   const fileRef = React.useRef(null);
   const editorRef = React.useRef(null);
+  const rootRef = React.useRef(null);
   const replaceAll = (text) => editorRef.current.replace(text);
 
   const deferred = React.useDeferredValue(input);
@@ -221,11 +223,27 @@ export default function MarkdownPreviewScreen() {
     readFile(e.dataTransfer.files && e.dataTransfer.files[0]);
   };
 
+  // Ctrl+F (⌘F on macOS) opens Find and Replace instead of the browser's find. The listener
+  // lives only while this tool is mounted, so everywhere else the shortcut is untouched.
+  React.useEffect(() => {
+    const onKey = (e) => {
+      const mod = isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+      if (!mod || e.altKey || e.shiftKey || e.defaultPrevented || e.key.toLowerCase() !== "f") return;
+      // Fields outside this tool (sidebar search, command palette) keep the browser's find.
+      if (e.target.closest?.("input, textarea, select, [contenteditable]") && !rootRef.current.contains(e.target)) return;
+      e.preventDefault();
+      setView((v) => (v === "Preview" ? "Split" : v));
+      editorRef.current.find();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   const showEditor = view !== "Preview";
   const showPreview = view !== "Editor";
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 12, height: "100%", minHeight: 0 }}>
+    <div ref={rootRef} style={{ display: "flex", flexDirection: "column", gap: 12, height: "100%", minHeight: 0 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
         <SegmentedControl options={["Split", "Editor", "Preview"]} value={view} onChange={setView} />
         <DocPicker doc={doc} docs={docs} />
