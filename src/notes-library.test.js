@@ -1,7 +1,8 @@
 import { describe, it, expect } from "vitest";
 import {
-  NAME_MAX, addFolder, addTag, arrangeNotes, cleanTagName, countNotes, deleteFolder, deleteTag, findTag,
-  folderNameError, loadLibrary, moveNote, renameFolder, selectNotes, tagNote, untagNote,
+  NAME_MAX, addFolder, addTag, arrangeNotes, arrangeTrash, cleanTagName, countNotes, deleteFolder, deleteTag, findTag,
+  folderNameError, loadLibrary, moveNote, renameFolder, restoreNote,
+  selectNotes, tagNote, trashNote, untagNote,
 } from "./notes-library.js";
 import { normalizeQuery, queryTerms, searchNotes } from "./notes-search.js";
 import { normalizeNote } from "./notes-title.js";
@@ -115,5 +116,41 @@ describe("loadLibrary", () => {
       { folders: [null, { id: "f_1" }, { id: "f_2", name: "Ok" }], tags: { a: 1 } });
     expect(notes).toEqual([note("a", { tags: ["Work"] }), note("b")]);
     expect(library).toEqual({ folders: [{ id: "f_2", name: "Ok" }], tags: ["Work"] });
+  });
+});
+
+describe("trash", () => {
+  const library = addFolder(addTag(EMPTY, "js"), "f1", "Work");
+  const filed = note("a", { folderId: "f1", tags: ["js"], pinned: true, favorite: true });
+
+  it("restores a note exactly as it was", () => {
+    const trashed = trashNote(filed, library, 50);
+    expect(trashed).toEqual({ ...filed, deletedAt: 50, deletedFrom: "Work" });
+    expect(trashNote(trashed, library, 99)).toBe(trashed);
+    expect(restoreNote(trashed, library)).toEqual({ note: filed, folder: "Work", missing: null });
+  });
+
+  it("restores to a folder of the same name, or to Unfiled", () => {
+    const state = deleteFolder({ notes: [trashNote(filed, library, 50)], library }, "f1");
+    const gone = restoreNote(state.notes[0], state.library);
+    expect(gone).toMatchObject({ folder: null, missing: "Work" });
+    expect(gone.note).not.toHaveProperty("folderId");
+    expect(restoreNote(state.notes[0], addFolder(state.library, "f2", "work"))).toMatchObject({ note: { folderId: "f2" }, folder: "work", missing: null });
+    expect(restoreNote(trashNote(note("b"), library, 1), library)).toMatchObject({ folder: null, missing: null });
+  });
+
+  it("shows deleted notes only in the Trash, in lists, counts and search", () => {
+    const notes = [filed, trashNote({ ...filed, id: "x" }, library, 5), trashNote({ ...filed, id: "y" }, library, 9)];
+    for (const view of ["all", "favorites", "f1"]) expect(ids(selectNotes(notes, view))).toEqual(["a"]);
+    expect(ids(searchNotes(selectNotes(notes, "all", "js"), ["note"]))).toEqual(["a"]);
+    expect(ids(arrangeTrash(selectNotes(notes, "trash")))).toEqual(["y", "x"]);
+    const { views, tags } = countNotes(notes, "all");
+    expect([views.get("all"), views.get("favorites"), views.get("f1"), views.get("trash"), tags.get("js")]).toEqual([1, 1, 1, 2, 1]);
+  });
+
+  it("ignores a damaged deletion date rather than hiding the note", () => {
+    const { notes } = loadLibrary([{ ...note("a"), deletedAt: "soon", deletedFrom: 3 }, { ...note("b"), deletedAt: 7, deletedFrom: "Work" }], EMPTY);
+    expect(notes[0]).toEqual(note("a"));
+    expect(notes[1]).toMatchObject({ deletedAt: 7, deletedFrom: "Work" });
   });
 });

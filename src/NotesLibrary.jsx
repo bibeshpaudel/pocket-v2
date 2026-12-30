@@ -216,7 +216,7 @@ function NavItem({ icon, name, count, on, onClick, onMenu }) {
   );
 }
 
-function Confirm({ title, text, onConfirm, onCancel }) {
+export function Confirm({ title, text, action = "Delete", onConfirm, onCancel }) {
   return (
     <div className="pkt-notes-nav__confirm" role="alertdialog" aria-label={title}
       onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onCancel(); } }}>
@@ -224,7 +224,7 @@ function Confirm({ title, text, onConfirm, onCancel }) {
       {text}
       <div className="pkt-notes-nav__actions">
         <Button variant="secondary" size="sm" autoFocus onClick={onCancel}>Cancel</Button>
-        <Button variant="danger" size="sm" onClick={onConfirm}>Delete</Button>
+        <Button variant="danger" size="sm" onClick={onConfirm}>{action}</Button>
       </div>
     </div>
   );
@@ -252,7 +252,7 @@ export function NotesNav({ notes, library, filter, onFilter, actions }) {
   const createTag = () => { actions.createTag(wanted); setFind(""); };
   const pickTag = (t) => show({ view, tag: t === tag ? null : t });
 
-  const viewName = view === "all" ? "All Notes" : view === "favorites" ? "Favorites" : view === "unfiled" ? "Unfiled"
+  const viewName = view === "all" ? "All Notes" : view === "favorites" ? "Favorites" : view === "trash" ? "Trash" : view === "unfiled" ? "Unfiled"
     : folders.find((f) => f.id === view)?.name;
 
   return (
@@ -265,6 +265,7 @@ export function NotesNav({ notes, library, filter, onFilter, actions }) {
       <div className={"pkt-notes-nav__body" + (open ? "" : " pkt-notes-nav__body--closed")}>
         <NavItem icon="notebook-text" name="All Notes" count={count("all")} on={view === "all"} onClick={() => show({ view: "all", tag: null })} />
         <NavItem icon="star" name="Favorites" count={count("favorites")} on={view === "favorites"} onClick={() => show({ view: "favorites", tag: null })} />
+        <NavItem icon="trash-2" name="Trash" count={count("trash")} on={view === "trash"} onClick={() => show({ view: "trash", tag: null })} />
 
         <div className="pkt-notes-nav__head">
           Folders
@@ -310,7 +311,7 @@ export function NotesNav({ notes, library, filter, onFilter, actions }) {
             <NavItem icon="tag" name={t} count={counts.tags.get(t) || 0} on={t === tag}
               onClick={() => pickTag(t)} onMenu={(at) => setMenu({ at, tag: t })} />
             {task?.tag === t ? (
-              <Confirm title={`Delete the tag “${t}”?`} text="It will be removed from every note. The notes are kept." onCancel={endTask}
+              <Confirm title={`Delete the tag “${t}”?`} text="It will be removed from every note, including those in the Trash. The notes are kept." onCancel={endTask}
                 onConfirm={() => { actions.deleteTag(t); endTask(); }} />
             ) : null}
           </React.Fragment>

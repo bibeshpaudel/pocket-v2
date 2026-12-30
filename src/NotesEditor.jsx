@@ -144,8 +144,9 @@ function LinkBar({ initial, existing, onApply, onRemove, onCancel }) {
   );
 }
 
-/** `noteActions` are toolbar toggles for the note itself: { id, icon, label, on, run }. */
-export default function NotesEditor({ note, noteActions = [], autoFocus, onChange }) {
+/** `noteActions` are toolbar toggles for the note itself: { id, icon, label, on, run }.
+    `readOnly` shows the note without the toolbar. */
+export default function NotesEditor({ note, noteActions = [], autoFocus, readOnly = false, onChange }) {
   const [link, setLink] = React.useState(null); // { url, existing } while the link bar is open
   const openLinkBar = React.useRef(null);
   // The editor is created once, so it must reach the latest callback through a ref.
@@ -157,17 +158,18 @@ export default function NotesEditor({ note, noteActions = [], autoFocus, onChang
   const editor = useEditor({
     extensions,
     content,
+    editable: !readOnly,
     enableInputRules: inputRules,
     enablePasteRules: pasteRules,
     autofocus: autoFocus ? "start" : false,
     editorProps: {
-      attributes: { "aria-label": "Note content", role: "textbox", "aria-multiline": "true" },
+      attributes: { "aria-label": "Note content", role: "textbox", "aria-multiline": "true", "aria-readonly": String(readOnly) },
       handleKeyDown(view, e) {
         const mod = isMac ? e.metaKey : e.ctrlKey;
         if (!mod || e.altKey || e.shiftKey || e.key.toLowerCase() !== "k") return false;
         e.preventDefault();
         e.stopPropagation(); // Ctrl+K would otherwise also open the command palette
-        openLinkBar.current();
+        if (!readOnly) openLinkBar.current();
         return true;
       },
       handleClick(view, pos, e) {
@@ -230,8 +232,8 @@ export default function NotesEditor({ note, noteActions = [], autoFocus, onChang
 
   let index = 0;
   return (
-    <div className={"pkt-rte" + (state.empty ? " pkt-rte--empty" : "")} onKeyDown={onKeyDown}>
-      <div className="pkt-rte__bar" role="toolbar" aria-label="Formatting">
+    <div className={"pkt-rte" + (state.empty && !readOnly ? " pkt-rte--empty" : "")} onKeyDown={onKeyDown}>
+      {readOnly ? null : <div className="pkt-rte__bar" role="toolbar" aria-label="Formatting">
         {GROUPS.map((items, g) => (
           <React.Fragment key={g}>
             {g ? <span className="pkt-rte__div" aria-hidden="true" /> : null}
@@ -253,7 +255,7 @@ export default function NotesEditor({ note, noteActions = [], autoFocus, onChang
               onMouseDown={keepSelection} onClick={a.run} />
           ))}
         </span>
-      </div>
+      </div>}
       {link ? <LinkBar initial={link.url} existing={link.existing} onApply={applyLink} onRemove={removeLink} onCancel={closeLinkBar} /> : null}
       <div className="pkt-rte__scroll">
         <EditorContent editor={editor} />

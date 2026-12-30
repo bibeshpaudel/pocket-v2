@@ -1,9 +1,12 @@
-// Pocket Notes — pins, favorites, folders and tags. Pure: no DOM or storage.
+// Pocket Notes — pins, favorites, folders, tags and the Trash. Pure: no DOM or storage.
 //
 // A note may carry `pinned`, `favorite`, `folderId` and `tags` (names). The library is
 // { folders: [{ id, name }], tags: [name] }, both sorted by name; it also holds folders and
 // tags no note uses yet. A note without a folder is "unfiled". None of these functions touch
 // `updatedAt`: organizing a note is not an edit, so it must not reorder the list.
+//
+// A note in the Trash has `deletedAt`. It keeps its folder, tags, pin and star for when it is
+// restored, plus the folder's name in `deletedFrom` in case that folder is gone by then.
 import { collapse, normalizeQuery } from "./notes-search.js";
 
 export const NAME_MAX = 40;
@@ -74,6 +77,26 @@ export function untagNote(note, tag) {
   return note.tags?.includes(tag) ? { ...note, tags: note.tags.filter((t) => t !== tag) } : note;
 }
 
+/** Move a note to the Trash. */
+export function trashNote(note, library, now) {
+  if (note.deletedAt) return note;
+  const { deletedFrom, ...rest } = note;
+  const folder = library.folders.find((f) => f.id === note.folderId);
+  return { ...rest, deletedAt: now, ...(folder ? { deletedFrom: folder.name } : null) };
+}
+/** Take a note out of the Trash, into its folder or one with the same name; if there is neither
+    it becomes unfiled. `folder` is where it went (null: unfiled), `missing` the name of a lost folder. */
+export function restoreNote(note, library) {
+  const { deletedAt, deletedFrom, ...rest } = note;
+  const folder = library.folders.find((f) => f.id === note.folderId)
+    || (deletedFrom ? findFolder(library.folders, deletedFrom) : undefined);
+  return {
+    note: moveNote(rest, folder ? folder.id : null),
+    folder: folder ? folder.name : null,
+    missing: !folder && deletedFrom ? deletedFrom : null,
+  };
+}
+
 /** Make stored data consistent: a note in a folder that no longer exists becomes unfiled, and
     the library gets any tag only a note knows about. */
 export function loadLibrary(storedNotes, stored) {
@@ -91,10 +114,14 @@ export function loadLibrary(storedNotes, stored) {
 
   const ids = new Set(folders.map((f) => f.id));
   const notes = storedNotes.map((stored) => {
-    const { pinned, favorite, folderId, tags, ...note } = stored;
+    const { pinned, favorite, folderId, tags, deletedAt, deletedFrom, ...note } = stored;
     if (pinned === true) note.pinned = true;
     if (favorite === true) note.favorite = true;
     if (ids.has(folderId)) note.folderId = folderId;
+    if (Number.isFinite(deletedAt) && deletedAt > 0) {
+      note.deletedAt = deletedAt;
+      if (typeof deletedFrom === "string" && deletedFrom) note.deletedFrom = deletedFrom;
+    }
     addAll(tags);
     const known = (Array.isArray(tags) ? tags : [])
       .map((t) => typeof t === "string" && findTag(library.tags, t)).filter(Boolean);
@@ -104,8 +131,9 @@ export function loadLibrary(storedNotes, stored) {
   return { notes, library };
 }
 
-/** `view` is "all", "favorites", "unfiled" or a folder id. */
+/** `view` is "all", "favorites", "unfiled", "trash" or a folder id. Only "trash" has deleted notes. */
 function inView(note, view) {
+  if (view === "trash" || note.deletedAt) return view === "trash" && !!note.deletedAt;
   if (view === "all") return true;
   if (view === "favorites") return !!note.favorite;
   if (view === "unfiled") return !note.folderId;
@@ -122,14 +150,23 @@ export function arrangeNotes(notes) {
   return [...notes].sort((a, b) => !!b.pinned - !!a.pinned || (b.updatedAt || 0) - (a.updatedAt || 0));
 }
 
+/** The Trash: most recently deleted first. */
+export function arrangeTrash(notes) {
+  return [...notes].sort((a, b) => b.deletedAt - a.deletedAt);
+}
+
 /** How many notes each view has, and how many each tag has within `view`. */
 export function countNotes(notes, view) {
-  const views = new Map([["all", notes.length], ["favorites", 0], ["unfiled", 0]]);
+  const views = new Map([["all", 0], ["favorites", 0], ["unfiled", 0], ["trash", 0]]);
   const tags = new Map();
   const add = (map, key) => map.set(key, (map.get(key) || 0) + 1);
   for (const n of notes) {
-    if (n.favorite) add(views, "favorites");
-    add(views, n.folderId || "unfiled");
+    if (n.deletedAt) add(views, "trash");
+    else {
+      add(views, "all");
+      if (n.favorite) add(views, "favorites");
+      add(views, n.folderId || "unfiled");
+    }
     if (inView(n, view)) for (const t of n.tags || []) add(tags, t);
   }
   return { views, tags };

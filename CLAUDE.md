@@ -291,10 +291,23 @@ length (highlight positions depend on it). Results follow the field through `use
 Ctrl/⌘+F is bound on `document` only while the notes window is open, so it runs before the Markdown tool's `window` listener.
 
 **notes organizing** (`src/notes-library.js` engine, unit-tested + `src/NotesLibrary.jsx` nav, context menu, folder/tags row): a note may
-carry `pinned`, `favorite`, `folderId` and `tags` (names); folders and all known tags live in `pocket-notes-library`. None of these
+carry `pinned`, `favorite`, `folderId` and `tags` (names); folders and all known tags are the store's `library`. None of these
 actions touch `updatedAt`, so organizing never reorders the list. Deleting a folder only clears `folderId` ("Unfiled"), and a note whose
 folder is missing loads as unfiled. Names are compared with `nameKey()` (case, accent form and spacing ignored). Always sort with
 `arrangeNotes()` (pinned first) before `searchNotes()`, which keeps the order it is given.
+**notes storage & autosave** (`src/notes-store.js` store + `notes-backend.js` storage + `notes-merge.js` pure merging; the store and merging are
+unit-tested): notes live in IndexedDB `pocket-notes`, one record per note plus a `rev` that changes with each write; `library` is in its `meta` store.
+One store per page outlives the notes window. Change notes only through `store.update()` (never mutate them); it saves 600ms after the last
+change (2s at most while typing) and writes only notes that differ from what is stored. Leaving a note out of an update does not delete it: only
+`store.purge()` does. A save compares `rev` inside the transaction and merges what another tab wrote; if both changed the text, theirs is kept as a copy.
+Unsaved edits are written synchronously to `pocket-notes-pending:<store>` when the page hides or a save fails, and recovered on the next load.
+The old localStorage keys `pocket-notes` / `pocket-notes-library` are imported once and verified, then left as a backup (`purge()` also removes the note
+there); they are read again only if an older build changes them. They are the live storage only where IndexedDB doesn't work. If the notes have moved
+(`pocket-notes-storage`) and IndexedDB fails, show the error: never fall back to the outdated backup.
+
+**notes trash** (`trashNote` / `restoreNote` in `src/notes-library.js`, UI in `src/Notes.jsx`): a trashed note has `deletedAt`, and keeps its folder, tags
+and flags plus the folder's name in `deletedFrom`. Every view except "trash" leaves it out, so search does too. Restoring goes to the same folder, else one
+with the same name, else Unfiled with a notice. Notes are never purged automatically; permanent deletion always goes through the confirm step.
 Extra deps installed: `@tiptap/*` (notes editor, lazy chunk), `blueimp-md5`, `hash-wasm`, `qrcode`, `react-router-dom`, `heic-to` +
 `heic2any` (HEIC decode for the image tools — `heic-to` primary, `heic2any` fallback; both lazy,
 own chunks), `@peculiar/x509`@^1 (cert-inspector X.509 parsing, lazy chunk), `mermaid` (mermaid editor, lazy
