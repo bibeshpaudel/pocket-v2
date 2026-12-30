@@ -1,16 +1,20 @@
 // Pocket app — quick notes. A top-bar button opens a notes window (modal) with a
-// list of notes + an editor. Everything is kept in localStorage ("pocket-notes") and
-// saved automatically on every keystroke — 100% client-side, nothing leaves the browser.
-// App-level UI assembled from DS primitives (Icon/IconButton/Button/Input/Textarea + tokens).
+// list of notes + a rich-text editor (NotesEditor.jsx). Everything is kept in localStorage
+// ("pocket-notes") and saved on every keystroke — 100% client-side, nothing leaves the browser.
+// App-level UI assembled from DS primitives (Icon/IconButton/Button/Input + tokens).
 import React from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "../Pocket Design System/components/core/Icon.jsx";
 import { IconButton } from "../Pocket Design System/components/core/IconButton.jsx";
 import { Button } from "../Pocket Design System/components/core/Button.jsx";
-import { Textarea } from "../Pocket Design System/components/forms/Textarea.jsx";
 import { Input } from "../Pocket Design System/components/forms/Input.jsx";
 import { EmptyState } from "../Pocket Design System/components/surfaces/EmptyState.jsx";
-import { UNTITLED, normalizeNote, setContent, setTitle, displayTitle } from "./notes-title.js";
+import { ErrorBoundary, ToolLoading } from "./ErrorBoundary.jsx";
+import { UNTITLED, normalizeNote, setTitle, displayTitle } from "./notes-title.js";
+import { setDoc } from "./notes-doc.js";
+
+// The editor library only downloads when a note is first opened.
+const NotesEditor = React.lazy(() => import("./NotesEditor.jsx"));
 
 const STORE_KEY = "pocket-notes";
 
@@ -25,8 +29,9 @@ function loadNotes() {
 function saveNotes(notes) {
   try {
     localStorage.setItem(STORE_KEY, JSON.stringify(notes));
+    return true;
   } catch (e) {
-    /* no-op (quota / private mode) */
+    return false; // quota / private mode
   }
 }
 
@@ -134,8 +139,8 @@ const css = `
   .pkt-notes-list--closed { width: var(--pkt-notes-side); transform: translateX(-100%); box-shadow: none; }
   .pkt-notes-scrim { display: block; position: absolute; inset: 0; z-index: 1; background: rgba(0,0,0,0.3); }
   .pkt-notes-editor { padding: var(--space-3); gap: var(--space-2); }
-  /* 16px stops iOS from zooming the page when the editor is focused. */
-  .pkt-notes-editor .pkt-textarea, .pkt-notes-editor .pkt-input { font-size: 16px; }
+  /* 16px stops iOS from zooming the page when the title is focused. */
+  .pkt-notes-editor .pkt-input { font-size: 16px; }
 }
 @media (max-width: 480px) {
   .pkt-notes-head { gap: var(--space-1); padding: var(--space-2); }
@@ -200,7 +205,11 @@ function NotesWindow({ onClose }) {
   }, [closing, onClose]);
 
   // Autosave: persist on every change to notes.
-  React.useEffect(() => { saveNotes(notes); }, [notes]);
+  const [saved, setSaved] = React.useState(true);
+  React.useEffect(() => { setSaved(saveNotes(notes)); }, [notes]);
+
+  // Focus the editor when the window opens and on "New note", not when picking from the list.
+  const focusId = React.useRef(activeId);
 
   React.useEffect(() => {
     const onKey = (e) => {
@@ -217,11 +226,12 @@ function NotesWindow({ onClose }) {
   const createNote = () => {
     const note = normalizeNote({ id: newId(), content: "", updatedAt: Date.now() });
     setNotes((prev) => [note, ...prev]);
+    focusId.current = note.id;
     setActiveId(note.id);
     setDrawer(false);
   };
 
-  // change is setContent or setTitle from the notes-title engine.
+  // change is setDoc (notes-doc) or setTitle (notes-title).
   const updateActive = (change, value) => {
     setNotes((prev) => prev.map((n) => (n.id === activeId ? { ...change(n, value), updatedAt: Date.now() } : n)));
   };
@@ -260,10 +270,17 @@ function NotesWindow({ onClose }) {
             <span className="pkt-notes-head__icon"><Icon name="notebook-pen" size={14} /></span>
             Notes
           </span>
-          <span className="pkt-notes-saved" title="Saved locally">
-            <Icon name="check" size={13} style={{ color: "var(--text-accent)" }} />
-            <span className="pkt-notes-saved__text">Saved locally</span>
-          </span>
+          {saved ? (
+            <span className="pkt-notes-saved" title="Saved locally">
+              <Icon name="check" size={13} style={{ color: "var(--text-accent)" }} />
+              <span className="pkt-notes-saved__text">Saved locally</span>
+            </span>
+          ) : (
+            <span className="pkt-notes-saved" role="alert" title="Browser storage is full or unavailable">
+              <Icon name="triangle-alert" size={13} />
+              Not saved
+            </span>
+          )}
           <span className="pkt-notes-head__actions">
             <Button variant="secondary" size="sm" icon="plus" aria-label="New note" title="New note" onClick={createNote}>
               <span className="pkt-notes-new__text">New note</span>
@@ -282,7 +299,7 @@ function NotesWindow({ onClose }) {
                 <div key={n.id} className="pkt-notes-row">
                   <button type="button"
                     className={"pkt-notes-item" + (n.id === activeId ? " pkt-notes-item--on" : "")}
-                    onClick={() => { setActiveId(n.id); setDrawer(false); }}>
+                    onClick={() => { if (n.id !== activeId) focusId.current = null; setActiveId(n.id); setDrawer(false); }}>
                     <span className="pkt-notes-item__title">{displayTitle(n)}</span>
                     <span className="pkt-notes-item__sub">{relTime(n.updatedAt)} · {previewOf(n)}</span>
                   </button>
@@ -305,10 +322,12 @@ function NotesWindow({ onClose }) {
                 onChange={(e) => updateActive(setTitle, e.target.value)}
                 onBlur={restoreTitle}
                 style={{ flex: "none" }} />
-              <Textarea mono={false} value={active.content} autoFocus
-                onChange={(e) => updateActive(setContent, e.target.value)}
-                placeholder="Start typing… your note saves automatically."
-                style={{ flex: 1, minHeight: 0, resize: "none" }} />
+              <ErrorBoundary resetKey={active.id}>
+                <React.Suspense fallback={<ToolLoading />}>
+                  <NotesEditor key={active.id} note={active} autoFocus={focusId.current === active.id}
+                    onChange={(doc) => updateActive(setDoc, doc)} />
+                </React.Suspense>
+              </ErrorBoundary>
             </div>
           ) : (
             <div className="pkt-notes-empty">

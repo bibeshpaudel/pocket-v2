@@ -278,7 +278,14 @@ removed in a `finally`. PDF = browser print; PNG = SVG `foreignObject` → canva
 slices (canvas size limits); DOCX = hand-written WordprocessingML zipped with `jszip` (MathML → native Word equations).
 Rich copy always uses light colours and inline styles only, because paste targets drop stylesheets.
 
-Extra deps installed: `blueimp-md5`, `hash-wasm`, `qrcode`, `react-router-dom`, `heic-to` +
+**notes rich text** (`src/Notes.jsx` window; `src/NotesEditor.jsx` lazy Tiptap editor + toolbar; `notes-extensions.js`
+schema; `notes-doc.js` pure engine, unit-tested): a note keeps formatting in `doc` (ProseMirror JSON) plus a plain-text
+copy in `content` (titles, previews). Old notes have no `doc` and get one only when edited; if `doc` and `content`
+disagree, `content` wins. Keep the Tiptap import out of `Notes.jsx` and `notes-doc.js` (main bundle). Removing an
+extension makes notes that use it open as plain text. Bold/italic/strike typing rules and non-link paste rules are
+off on purpose so `__init__` is never rewritten.
+
+Extra deps installed: `@tiptap/*` (notes editor, lazy chunk), `blueimp-md5`, `hash-wasm`, `qrcode`, `react-router-dom`, `heic-to` +
 `heic2any` (HEIC decode for the image tools — `heic-to` primary, `heic2any` fallback; both lazy,
 own chunks), `@peculiar/x509`@^1 (cert-inspector X.509 parsing, lazy chunk), `mermaid` (mermaid editor, lazy
 chunk), `pdfjs-dist` (pdf-to-text) + `pdf-lib` (merge-pdfs) + `mammoth` (word-to-pdf via print engine),
