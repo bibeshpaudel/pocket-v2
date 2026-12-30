@@ -278,7 +278,47 @@ removed in a `finally`. PDF = browser print; PNG = SVG `foreignObject` → canva
 slices (canvas size limits); DOCX = hand-written WordprocessingML zipped with `jszip` (MathML → native Word equations).
 Rich copy always uses light colours and inline styles only, because paste targets drop stylesheets.
 
-Extra deps installed: `blueimp-md5`, `hash-wasm`, `qrcode`, `react-router-dom`, `heic-to` +
+**notes rich text** (`src/Notes.jsx` window; `src/NotesEditor.jsx` lazy Tiptap editor + toolbar; `notes-extensions.js`
+schema; `notes-doc.js` pure engine, unit-tested): a note keeps formatting in `doc` (ProseMirror JSON) plus a plain-text
+copy in `content` (titles, previews). Old notes have no `doc` and get one only when edited; if `doc` and `content`
+disagree, `content` wins. Keep the Tiptap import out of `Notes.jsx` and `notes-doc.js` (main bundle). Removing an
+extension makes notes that use it open as plain text. Bold/italic/strike typing rules and non-link paste rules are
+off on purpose so `__init__` is never rewritten.
+
+**notes search** (`NotesList` in `src/Notes.jsx` + `src/notes-search.js` engine, unit-tested): every keyword must appear in the
+title or content. Folded text is cached per note object in a WeakMap, so never mutate a note in place. `fold()` must keep string
+length (highlight positions depend on it). Results follow the field through `useDeferredValue`, and rows render 60 at a time.
+Ctrl/⌘+F is bound on `document` only while the notes window is open, so it runs before the Markdown tool's `window` listener.
+
+**notes organizing** (`src/notes-library.js` engine, unit-tested + `src/NotesLibrary.jsx` nav, context menu, folder/tags row): a note may
+carry `pinned`, `favorite`, `folderId` and `tags` (names); folders and all known tags are the store's `library`. None of these
+actions touch `updatedAt`, so organizing never reorders the list. Deleting a folder only clears `folderId` ("Unfiled"), and a note whose
+folder is missing loads as unfiled. Names are compared with `nameKey()` (case, accent form and spacing ignored). Always sort with
+`arrangeNotes()` (pinned first) before `searchNotes()`, which keeps the order it is given.
+**notes storage & autosave** (`src/notes-store.js` store + `notes-backend.js` storage + `notes-merge.js` pure merging; the store and merging are
+unit-tested): notes live in IndexedDB `pocket-notes`, one record per note plus a `rev` that changes with each write; `library` is in its `meta` store.
+One store per page outlives the notes window. Change notes only through `store.update()` (never mutate them); it saves 600ms after the last
+change (2s at most while typing) and writes only notes that differ from what is stored. Leaving a note out of an update does not delete it: only
+`store.purge()` does. A save compares `rev` inside the transaction and merges what another tab wrote; if both changed the text, theirs is kept as a copy.
+Unsaved edits are written synchronously to `pocket-notes-pending:<store>` when the page hides or a save fails, and recovered on the next load.
+The old localStorage keys `pocket-notes` / `pocket-notes-library` are imported once and verified, then left as a backup (`purge()` also removes the note
+there); they are read again only if an older build changes them. They are the live storage only where IndexedDB doesn't work. If the notes have moved
+(`pocket-notes-storage`) and IndexedDB fails, show the error: never fall back to the outdated backup.
+
+**notes links** (`src/notes-links.js` engine, unit-tested; `NotePicker.jsx` picker; `NoteLinks.jsx` backlinks/outgoing/related row under the editor):
+a link to a note is Tiptap's ordinary link mark with the address `#note/<id>`, so renaming never breaks it. Nothing else is stored: backlinks, orphans,
+related notes and the graph all derive from `createLinkIndexer()`, which returns the **same index object** until a relationship changes. Memoize on it,
+and never derive links per keystroke elsewhere. A plain click (or Alt+Enter) follows a note link, handled as a DOM `click` because the browser would open it
+itself in a read-only (trashed) note; external links still need Ctrl/⌘+click. An orphan has no link to or from another note outside the Trash.
+**notes history** (`src/notes-history.js`, unit-tested): back/forward ids for the session (Alt+←/→, ⌘[ / ⌘] on macOS); trashed and purged notes are skipped.
+**notes graph** (`src/NotesGraph.jsx` lazy view + `notes-graph-canvas.js` drawing/d3 + `notes-graph.js` pure nodes/edges, unit-tested): only fetched when opened;
+keep d3 out of the other notes files. It replaces the list and editor, which stay mounted but hidden so undo history survives. Canvas colours come from the
+tokens, the simulation stops once settled, reduced motion computes the layout without animating, and "Show as list" is the accessible equivalent.
+
+**notes trash** (`trashNote` / `restoreNote` in `src/notes-library.js`, UI in `src/Notes.jsx`): a trashed note has `deletedAt`, and keeps its folder, tags
+and flags plus the folder's name in `deletedFrom`. Every view except "trash" leaves it out, so search does too. Restoring goes to the same folder, else one
+with the same name, else Unfiled with a notice. Notes are never purged automatically; permanent deletion always goes through the confirm step.
+Extra deps installed: `@tiptap/*` (notes editor, lazy chunk), `d3-force`/`d3-zoom`/`d3-drag`/`d3-selection` (notes graph, lazy chunk), `blueimp-md5`, `hash-wasm`, `qrcode`, `react-router-dom`, `heic-to` +
 `heic2any` (HEIC decode for the image tools — `heic-to` primary, `heic2any` fallback; both lazy,
 own chunks), `@peculiar/x509`@^1 (cert-inspector X.509 parsing, lazy chunk), `mermaid` (mermaid editor, lazy
 chunk), `pdfjs-dist` (pdf-to-text) + `pdf-lib` (merge-pdfs) + `mammoth` (word-to-pdf via print engine),
