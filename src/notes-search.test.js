@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { normalizeQuery, queryTerms, searchNotes, excerpt, highlight } from "./notes-search.js";
+import { normalizeQuery, queryTerms, searchNotes, searchTitles, excerpt, highlight } from "./notes-search.js";
 import { normalizeNote, setContent } from "./notes-title.js";
 
 const note = (id, content, title) => normalizeNote({ id, content, title });
@@ -88,5 +88,16 @@ describe("highlight", () => {
   it("returns plain text when there is nothing to mark", () => {
     expect(highlight("abc", [])).toEqual([{ text: "abc", match: false }]);
     expect(highlight("", ["a"])).toEqual([]);
+  });
+});
+
+describe("searchTitles", () => {
+  it("looks at titles only, with those starting with the query first", () => {
+    const notes = [note("a", "react", "Other"), note("b", "", "Why React"), note("c", "", "React Hooks"), note("d", "Reaction times\nmore")];
+    const titles = (q) => searchTitles(notes, normalizeQuery(q)).map((n) => n.id);
+    expect(titles("REACT")).toEqual(["c", "d", "b"]);
+    expect(titles("hooks react")).toEqual(["c"]);
+    expect(titles("")).toEqual(["a", "b", "c", "d"]);
+    expect(titles("nothing")).toEqual([]);
   });
 });

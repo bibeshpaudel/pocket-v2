@@ -91,6 +91,15 @@ export function setTitle(note, title) {
   return { ...note, title, titleManuallyEdited: title.trim() !== "" };
 }
 
+const PREVIEW_MAX = 200; // lists show far less than this
+
+/** The text after the title. A manual title isn't taken from the content, so its preview starts at
+    the first line. */
+export function previewOf(note) {
+  const lines = note.content.split("\n").map((l) => l.trim()).filter(Boolean);
+  return lines.slice(note.titleManuallyEdited ? 0 : 1).join(" ").slice(0, PREVIEW_MAX) || "No additional text";
+}
+
 /** The title to show; `title` is only blank while the user is retyping it. */
 export function displayTitle(note) {
   return note.titleManuallyEdited ? note.title.trim() : generateTitle(note.content);

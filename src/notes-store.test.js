@@ -4,6 +4,7 @@ import { LIBRARY_KEY, NOTES_KEY, safeStorage } from "./notes-backend.js";
 import { addFolder, addTag, deleteFolder, moveNote, restoreNote, tagNote, trashNote } from "./notes-library.js";
 import { normalizeNote, setContent, setTitle } from "./notes-title.js";
 import { setDoc } from "./notes-doc.js";
+import { backlinks, createLinkIndexer, noteHref, targetStatus } from "./notes-links.js";
 
 const clone = (v) => (v === undefined ? v : JSON.parse(JSON.stringify(v)));
 const quotaError = () => Object.assign(new Error("full"), { name: "QuotaExceededError" });
@@ -425,5 +426,67 @@ describe("trash", () => {
     const result = restoreNote(find(next, "a"), next.getState().library);
     expect(result).toMatchObject({ folder: null, missing: "Work" });
     expect(result.note.folderId).toBeUndefined();
+  });
+});
+
+describe("links between notes", () => {
+  const link = (id, target, text = "see it") => ({ notes }) => ({ notes: notes.map((n) => (n.id !== id ? n : {
+    ...setDoc(n, { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text, marks: [{ type: "link", attrs: { href: noteHref(target) } }] }] }] }),
+    updatedAt: Date.now(),
+  })) });
+  const linksTo = (store, id) => [...backlinks(createLinkIndexer()(store.getState().notes), id)];
+
+  it("are available before they are saved, saved with the note only, and there after reopening", async () => {
+    const { store, db, fake } = await withNotes("a", "b");
+    store.update(link("a", "b"));
+    expect(linksTo(store, "b")).toEqual(["a"]);
+    await settled();
+    expect(db.writes).toEqual([{ puts: ["a"], deletes: [] }]);
+    expect(Object.keys(db.notes.get("b")).sort()).toEqual(["content", "id", "rev", "title", "titleManuallyEdited", "updatedAt"]);
+    const again = await setup({ db, fake });
+    expect(linksTo(again.store, "b")).toEqual(["a"]);
+  });
+
+  it("keep working when the target is renamed", async () => {
+    const { store } = await withNotes("a", "b");
+    store.update(link("a", "b"));
+    store.update(change("b", (n) => setTitle(n, "Renamed")));
+    await settled();
+    expect(linksTo(store, "b")).toEqual(["a"]);
+  });
+
+  it("are recovered if the page closed before saving", async () => {
+    const { store, db, fake } = await withNotes("a", "b");
+    db.error = new Error("closing");
+    store.update(link("a", "b"));
+    store.hide();
+    await vi.advanceTimersByTimeAsync(0);
+    db.error = null;
+    const again = await setup({ db, fake });
+    expect(linksTo(again.store, "b")).toEqual(["a"]);
+  });
+
+  it("disappear with a note that is deleted for good, and leave the other note untouched", async () => {
+    const { store, db } = await withNotes("a", "b", "c");
+    store.update(link("a", "b"));
+    store.update(link("b", "c"));
+    await settled();
+    const before = clone(db.notes.get("a"));
+    store.update(change("b", (n, library) => trashNote(n, library, Date.now())));
+    expect(linksTo(store, "c")).toEqual([]);
+    expect(await store.purge(["b"])).toBe(true);
+    const index = createLinkIndexer()(store.getState().notes);
+    expect(targetStatus(index, "b")).toBe("missing");
+    expect(db.notes.get("a")).toEqual(before);
+  });
+
+  it("follow a link made in another tab", async () => {
+    const channel = channels();
+    const { db, fake } = await withNotes("a", "b");
+    const one = await setup({ db, fake, channel: channel() });
+    const two = await setup({ db, fake, channel: channel() });
+    one.store.update(link("a", "b"));
+    await settled();
+    expect(linksTo(two.store, "b")).toEqual(["a"]);
   });
 });

@@ -10,6 +10,9 @@ import { Button } from "../Pocket Design System/components/core/Button.jsx";
 import { Input } from "../Pocket Design System/components/forms/Input.jsx";
 import { extensions, inputRules, pasteRules } from "./notes-extensions.js";
 import { noteDoc, textToDoc, docToText, normalizeUrl } from "./notes-doc.js";
+import { noteHref, noteIdOf } from "./notes-links.js";
+import { displayTitle } from "./notes-title.js";
+import { NotePicker } from "./NotePicker.jsx";
 
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 const MOD = isMac ? "⌘" : "Ctrl+";
@@ -25,6 +28,10 @@ const heading = (level) => ({
 const mark = (id, label, keys, command) => ({
   id, label, keys, on: (e) => e.isActive(id), can: (c) => c[command](), run: (c) => c[command](),
 });
+
+// Links to notes and to the web are the same mark; the address tells them apart.
+const linkedNote = (e) => (e.isActive("link") ? noteIdOf(e.getAttributes("link").href) : null);
+const canLink = (c) => c.setLink({ href: "https://x" });
 
 const GROUPS = [
   [
@@ -49,7 +56,8 @@ const GROUPS = [
     { icon: "list-todo", ...mark("taskList", "Checklist", MOD + SHIFT + "9", "toggleTaskList") },
   ],
   [
-    { icon: "link", id: "link", label: "Link", keys: MOD + "K", on: (e) => e.isActive("link"), can: (c) => c.setLink({ href: "https://x" }) },
+    { icon: "link", id: "link", label: "Link", keys: MOD + "K", on: (e) => e.isActive("link") && !linkedNote(e), can: canLink },
+    { icon: "file-symlink", id: "noteLink", label: "Insert note link", keys: MOD + SHIFT + "K", on: (e) => !!linkedNote(e), can: canLink },
     { icon: "text-quote", ...mark("blockquote", "Blockquote", MOD + SHIFT + "B", "toggleBlockquote") },
     { icon: "square-code", ...mark("codeBlock", "Code block", MOD + ALT + "C", "toggleCodeBlock") },
     { icon: "minus", id: "rule", label: "Horizontal divider", can: (c) => c.setHorizontalRule(), run: (c) => c.setHorizontalRule() },
@@ -92,6 +100,8 @@ const css = `
 .pkt-rte .ProseMirror ul[data-type="taskList"] input { accent-color: var(--accent); cursor: pointer; }
 .pkt-rte .ProseMirror li[data-checked="true"] > div > p { text-decoration: line-through; color: var(--text-tertiary); }
 .pkt-rte .ProseMirror a { color: var(--text-accent); text-decoration: underline; }
+.pkt-rte .ProseMirror a[href^="#note/"] { cursor: pointer; }
+.pkt-rte .ProseMirror a[href^="#note/"]:hover { background: var(--accent-soft); }
 .pkt-rte .ProseMirror blockquote { margin-left: 0; margin-right: 0; padding-left: var(--space-3); border-left: 3px solid var(--border-strong); color: var(--text-secondary); }
 .pkt-rte .ProseMirror hr { margin: var(--space-3) 0; border: none; border-top: 1px solid var(--border-default); }
 .pkt-rte .ProseMirror hr.ProseMirror-selectednode { border-top-color: var(--accent); }
@@ -144,14 +154,30 @@ function LinkBar({ initial, existing, onApply, onRemove, onCancel }) {
   );
 }
 
+// Same place and buttons as LinkBar, for a link to another note.
+function NoteLinkBar({ notes, existing, onPick, onOpen, onRemove, onCancel }) {
+  return (
+    <div className="pkt-rte__link" role="group" aria-label="Note link">
+      <NotePicker notes={notes} label="Note to link to" autoFocus onPick={onPick} />
+      {existing ? <Button variant="ghost" size="sm" title={`Open note (${ALT}Enter)`} onClick={onOpen}>Open</Button> : null}
+      {existing ? <Button variant="ghost" size="sm" onClick={onRemove}>Remove</Button> : null}
+      <Button variant="ghost" size="sm" onClick={onCancel}>Cancel</Button>
+    </div>
+  );
+}
+
 /** `noteActions` are toolbar toggles for the note itself: { id, icon, label, on, run }.
-    `readOnly` shows the note without the toolbar. */
-export default function NotesEditor({ note, noteActions = [], autoFocus, readOnly = false, onChange }) {
-  const [link, setLink] = React.useState(null); // { url, existing } while the link bar is open
+    `readOnly` shows the note without the toolbar. `linkable()` returns the notes that can be
+    linked to, and `onOpenNote(id)` follows a link to a note. */
+export default function NotesEditor({ note, noteActions = [], autoFocus, readOnly = false, onChange, linkable, onOpenNote }) {
+  // While a link bar is open: { url, existing }, or { notes, target } to link to a note.
+  const [link, setLink] = React.useState(null);
   const openLinkBar = React.useRef(null);
   // The editor is created once, so it must reach the latest callback through a ref.
   const changed = React.useRef(onChange);
   changed.current = onChange;
+  const openNote = React.useRef(null);
+  openNote.current = onOpenNote;
 
   const [content] = React.useState(() => initialDoc(getSchema(extensions), note));
 
@@ -166,17 +192,39 @@ export default function NotesEditor({ note, noteActions = [], autoFocus, readOnl
       attributes: { "aria-label": "Note content", role: "textbox", "aria-multiline": "true", "aria-readonly": String(readOnly) },
       handleKeyDown(view, e) {
         const mod = isMac ? e.metaKey : e.ctrlKey;
-        if (!mod || e.altKey || e.shiftKey || e.key.toLowerCase() !== "k") return false;
+        if (e.key === "Enter" && e.altKey && !mod && !e.shiftKey) {
+          const { $from } = view.state.selection;
+          const mark = [...$from.marks(), ...($from.nodeAfter?.marks || [])].find((m) => m.type.name === "link");
+          const id = mark && noteIdOf(mark.attrs.href);
+          if (!id) return false;
+          openNote.current(id);
+          return true;
+        }
+        if (!mod || e.altKey || e.key.toLowerCase() !== "k") return false;
         e.preventDefault();
         e.stopPropagation(); // Ctrl+K would otherwise also open the command palette
-        if (!readOnly) openLinkBar.current();
+        if (!readOnly) openLinkBar.current(e.shiftKey);
         return true;
       },
       handleClick(view, pos, e) {
         const a = (isMac ? e.metaKey : e.ctrlKey) && e.target.closest("a[href]");
         if (!a) return false;
-        openLink(a.getAttribute("href"));
+        openLink(a.getAttribute("href")); // does nothing for a link to a note, see below
         return true;
+      },
+      // A plain click follows a link to a note. The browser must never do it: "#note/…" isn't a page.
+      handleDOMEvents: {
+        click(view, e) {
+          const id = noteIdOf(e.target.closest?.("a[href]")?.getAttribute("href"));
+          if (!id) return false;
+          e.preventDefault();
+          if (!e.shiftKey && window.getSelection().isCollapsed) openNote.current(id); // not after selecting text
+          return true;
+        },
+        auxclick(view, e) {
+          if (noteIdOf(e.target.closest?.("a[href]")?.getAttribute("href"))) e.preventDefault();
+          return false;
+        },
       },
       // ProseMirror's defaults drop blank lines on paste and double them on copy.
       clipboardTextParser(text, context, plain, view) {
@@ -197,8 +245,10 @@ export default function NotesEditor({ note, noteActions = [], autoFocus, readOnl
     }),
   });
 
-  openLinkBar.current = () => {
-    if (!editor.can().setLink({ href: "https://x" })) return; // e.g. inside a code block
+  openLinkBar.current = (toNote) => {
+    if (!canLink(editor.can())) return; // e.g. inside a code block
+    const target = linkedNote(editor);
+    if (toNote || target) { setLink({ notes: linkable(), target }); return; }
     const href = editor.getAttributes("link").href || "";
     const { from, to } = editor.state.selection;
     const picked = editor.state.doc.textBetween(from, to).trim();
@@ -207,11 +257,12 @@ export default function NotesEditor({ note, noteActions = [], autoFocus, readOnl
 
   const closeLinkBar = () => { setLink(null); editor.commands.focus(); };
 
-  const applyLink = (href) => {
+  // `text` is what to insert when nothing is selected.
+  const applyLink = (href, text = href) => {
     const chain = editor.chain().focus();
     if (editor.isActive("link")) chain.extendMarkRange("link").setLink({ href });
     else if (editor.state.selection.empty) {
-      chain.insertContent({ type: "text", text: href, marks: [{ type: "link", attrs: { href } }] }).unsetMark("link");
+      chain.insertContent({ type: "text", text, marks: [{ type: "link", attrs: { href } }] }).unsetMark("link");
     } else chain.setLink({ href });
     chain.run();
     setLink(null);
@@ -244,7 +295,7 @@ export default function NotesEditor({ note, noteActions = [], autoFocus, readOnl
                   title={it.keys ? `${it.label} (${it.keys})` : it.label}
                   active={on} aria-pressed={it.on ? on : undefined} disabled={!can && !on}
                   onMouseDown={keepSelection}
-                  onClick={() => (it.id === "link" ? openLinkBar.current() : it.run(editor.chain().focus()).run())} />
+                  onClick={() => (it.run ? it.run(editor.chain().focus()).run() : openLinkBar.current(it.id === "noteLink"))} />
               );
             })}
           </React.Fragment>
@@ -256,7 +307,10 @@ export default function NotesEditor({ note, noteActions = [], autoFocus, readOnl
           ))}
         </span>
       </div>}
-      {link ? <LinkBar initial={link.url} existing={link.existing} onApply={applyLink} onRemove={removeLink} onCancel={closeLinkBar} /> : null}
+      {link?.notes ? (
+        <NoteLinkBar notes={link.notes} existing={!!link.target} onPick={(n) => applyLink(noteHref(n.id), displayTitle(n))}
+          onOpen={() => openNote.current(link.target)} onRemove={removeLink} onCancel={closeLinkBar} />
+      ) : link ? <LinkBar initial={link.url} existing={link.existing} onApply={applyLink} onRemove={removeLink} onCancel={closeLinkBar} /> : null}
       <div className="pkt-rte__scroll">
         <EditorContent editor={editor} />
       </div>

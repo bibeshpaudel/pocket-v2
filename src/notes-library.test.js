@@ -41,6 +41,16 @@ describe("order and filters", () => {
     for (const v of ["all", "favorites", "unfiled", "f_1"]) expect(views.get(v)).toBe(selectNotes(notes, v).length);
     expect(tags.get("work")).toBe(1);
   });
+
+  it("selects and counts orphans from the ids it is given, never from the Trash", () => {
+    const orphans = new Set(["b", "c"]);
+    expect(ids(selectNotes(notes, "orphans", null, orphans))).toEqual(["b", "c"]);
+    expect(ids(selectNotes(notes, "orphans", "home", orphans))).toEqual(["c"]);
+    expect(selectNotes([trashNote(notes[1], EMPTY, 5)], "orphans", null, orphans)).toEqual([]);
+    expect(selectNotes(notes, "orphans")).toEqual([]);
+    const { views, tags } = countNotes(notes, "orphans", orphans);
+    expect([views.get("orphans"), tags.get("work"), tags.get("home")]).toEqual([2, 2, 1]);
+  });
 });
 
 describe("folders", () => {

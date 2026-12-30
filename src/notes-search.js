@@ -45,6 +45,18 @@ export function searchNotes(notes, terms) {
   });
 }
 
+/** Notes with every keyword in their title; those whose title starts with the query come first. */
+export function searchTitles(notes, normalized) {
+  const terms = queryTerms(normalized);
+  if (!terms.length) return notes;
+  const first = [], rest = [];
+  for (const note of notes) {
+    const { title } = entryOf(note);
+    if (terms.every((t) => title.includes(t))) (title.startsWith(normalized) ? first : rest).push(note);
+  }
+  return first.concat(rest);
+}
+
 const splitsPair = (s, i) => /[\uDC00-\uDFFF]/.test(s.charAt(i));
 
 /** The part of the content around the first keyword the title doesn't show; "" if it shows all. */

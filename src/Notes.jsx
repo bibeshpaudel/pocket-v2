@@ -8,15 +8,19 @@ import { Icon } from "../Pocket Design System/components/core/Icon.jsx";
 import { IconButton } from "../Pocket Design System/components/core/IconButton.jsx";
 import { Button } from "../Pocket Design System/components/core/Button.jsx";
 import { Input } from "../Pocket Design System/components/forms/Input.jsx";
+import { SegmentedControl } from "../Pocket Design System/components/forms/SegmentedControl.jsx";
 import { EmptyState } from "../Pocket Design System/components/surfaces/EmptyState.jsx";
 import { ErrorBoundary, ToolLoading } from "./ErrorBoundary.jsx";
-import { UNTITLED, normalizeNote, setTitle, displayTitle } from "./notes-title.js";
+import { UNTITLED, normalizeNote, setTitle, displayTitle, previewOf } from "./notes-title.js";
 import { setDoc } from "./notes-doc.js";
 import { normalizeQuery, queryTerms, searchNotes, excerpt, highlight } from "./notes-search.js";
 import {
   addFolder, addTag, arrangeNotes, arrangeTrash, deleteFolder, deleteTag, findTag, moveNote, renameFolder,
   restoreNote, selectNotes, tagNote, trashNote, untagNote,
 } from "./notes-library.js";
+import { createLinkIndexer } from "./notes-links.js";
+import { NoteLinks } from "./NoteLinks.jsx";
+import { NO_HISTORY, step, visit } from "./notes-history.js";
 import { createNotesStore } from "./notes-store.js";
 import { openIndexedDb, safeStorage } from "./notes-backend.js";
 import { Confirm, NotesMenu, NotesNav, NoteOrganizer, menuPosition } from "./NotesLibrary.jsx";
@@ -25,6 +29,7 @@ import { Confirm, NotesMenu, NotesNav, NoteOrganizer, menuPosition } from "./Not
 // open if the connection is lost before their first use.
 const loadEditor = () => import("./NotesEditor.jsx");
 const NotesEditor = React.lazy(loadEditor);
+const NotesGraph = React.lazy(() => import("./NotesGraph.jsx")); // only fetched when the graph is opened
 
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
@@ -51,13 +56,6 @@ function newId(prefix) {
   return prefix + "_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 7);
 }
 
-const PREVIEW_MAX = 200; // the list shows far less than this
-
-// A manual title isn't taken from the content, so its preview starts at the first line.
-function previewOf(note) {
-  const lines = note.content.split("\n").map((l) => l.trim()).filter(Boolean);
-  return lines.slice(note.titleManuallyEdited ? 0 : 1).join(" ").slice(0, PREVIEW_MAX) || "No additional text";
-}
 function relTime(ts) {
   if (!ts) return "";
   const diff = Date.now() - ts;
@@ -175,6 +173,7 @@ const css = `
 .pkt-notes-scrim { display: none; }
 .pkt-notes-editor { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4); }
 .pkt-notes-editor__meta { flex: none; display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); font-size: 12px; color: var(--text-tertiary); white-space: nowrap; }
+.pkt-notes-editor__nav { flex: none; display: inline-flex; align-items: center; gap: var(--space-1); }
 .pkt-notes-empty { flex: 1; min-width: 0; min-height: 0; overflow: auto; display: flex; padding: var(--space-4); }
 .pkt-notes-empty > * { margin: auto; }
 
@@ -278,7 +277,7 @@ const NoteRow = React.memo(function NoteRow({ note, on, when, terms, actions }) 
 
 // The results for `search` (a normalized query). Memoized, so typing in the search field
 // doesn't wait for it. `actions` is a ref to { open(id), remove(id), restore(id), menu(id, position) }.
-const NotesList = React.memo(function NotesList({ notes, filter, search, activeId, actions }) {
+const NotesList = React.memo(function NotesList({ notes, orphans, filter, search, activeId, actions }) {
   const scroller = React.useRef(null);
   const [limit, setLimit] = React.useState(PAGE);
   React.useLayoutEffect(() => {
@@ -287,7 +286,7 @@ const NotesList = React.memo(function NotesList({ notes, filter, search, activeI
   }, [search, filter]);
 
   const trash = filter.view === "trash";
-  const ordered = React.useMemo(() => arrange(notes, filter), [notes, filter]);
+  const ordered = React.useMemo(() => arrange(notes, filter, orphans), [notes, filter, orphans]);
   const terms = React.useMemo(() => queryTerms(search), [search]);
   const results = React.useMemo(() => searchNotes(ordered, terms), [ordered, terms]);
   const searching = terms.length > 0 && notes.length > 0;
@@ -314,6 +313,8 @@ const NotesList = React.memo(function NotesList({ notes, filter, search, activeI
               style={{ overflowWrap: "anywhere" }} />
           ) : filter.view === "favorites" && !filter.tag ? (
             <EmptyState icon="star" title="No favorites yet" hint="Use the star in the editor toolbar to add one." />
+          ) : filter.view === "orphans" && !filter.tag ? (
+            <EmptyState icon="unlink" title="No orphan notes" hint="Every note is linked to another one." />
           ) : trash && !filter.tag ? (
             <EmptyState icon="trash-2" title="Trash is empty" hint="Deleted notes are kept here until you remove them." />
           ) : (
@@ -331,7 +332,8 @@ const NotesList = React.memo(function NotesList({ notes, filter, search, activeI
 });
 
 const EVERYTHING = { view: "all", tag: null };
-const arrange = (notes, { view, tag }) => (view === "trash" ? arrangeTrash : arrangeNotes)(selectNotes(notes, view, tag));
+// `orphans` is the set of note ids from the link index.
+const arrange = (notes, { view, tag }, orphans) => (view === "trash" ? arrangeTrash : arrangeNotes)(selectNotes(notes, view, tag, orphans));
 
 const FAILURES = {
   quota: "Browser storage is full, so your latest changes are not saved. Keep this page open and free up space, for example by emptying the Trash.",
@@ -356,10 +358,17 @@ function NotesWindow({ onClose }) {
     return () => { store.flush(); };
   }, [store]);
 
+  // The same object until a link changes, so typing doesn't disturb what is derived from it.
+  const [indexLinks] = React.useState(createLinkIndexer);
+  const links = React.useMemo(() => indexLinks(notes), [indexLinks, notes]);
+  const [linksSection, setLinksSection] = React.useState(null); // the open section under the editor
+
   const [activeId, setActiveId] = React.useState(null);
+  const [graph, setGraph] = React.useState(false); // the graph takes the place of the list and editor
+  const [history, setHistory] = React.useState(NO_HISTORY); // the notes the user opened before and after this one
   const [filter, setFilter] = React.useState(EVERYTHING);
   // The folder being viewed may be deleted in another tab.
-  if (!["all", "favorites", "unfiled", "trash"].includes(filter.view) && !library.folders.some((f) => f.id === filter.view)) setFilter(EVERYTHING);
+  if (!["all", "favorites", "orphans", "unfiled", "trash"].includes(filter.view) && !library.folders.some((f) => f.id === filter.view)) setFilter(EVERYTHING);
   const [menu, setMenu] = React.useState(null); // { id, at } while a note's context menu is open
   const closeMenu = React.useCallback(() => setMenu(null), []);
 
@@ -405,6 +414,7 @@ function NotesWindow({ onClose }) {
       // A field on top of this window (the command palette) keeps the browser's find.
       if (e.target.closest?.("input, textarea, select, [contenteditable]") && !winRef.current.contains(e.target)) return;
       e.preventDefault();
+      if (graph) { winRef.current.querySelector(".pkt-notes-graph input")?.focus(); return; }
       flushSync(() => (narrow ? setDrawer(true) : setDocked(true))); // a hidden field can't take focus
       const input = searchRef.current.querySelector("input");
       input.focus({ preventScroll: true });
@@ -412,7 +422,7 @@ function NotesWindow({ onClose }) {
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [narrow, purging]);
+  }, [narrow, purging, graph]);
 
   // Play the exit animation, then unmount.
   const requestClose = React.useCallback(() => {
@@ -441,12 +451,13 @@ function NotesWindow({ onClose }) {
     const onKey = (e) => {
       if (e.key !== "Escape") return;
       if (purging) cancelPurge();
+      else if (graph) setGraph(false);
       else if (narrow && drawer) setDrawer(false);
       else requestClose();
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [narrow, drawer, purging, cancelPurge, requestClose]);
+  }, [narrow, drawer, purging, graph, cancelPurge, requestClose]);
 
   const active = notes.find((n) => n.id === activeId) || null;
 
@@ -457,6 +468,8 @@ function NotesWindow({ onClose }) {
     if (filter.tag) note = tagNote(note, filter.tag);
     if (filter.view === "favorites" || filter.view === "trash") setFilter({ ...filter, view: "all" });
     setNotes((prev) => [note, ...prev]);
+    setGraph(false);
+    setHistory(visit(history, activeId, note.id));
     focusId.current = note.id;
     setActiveId(note.id);
     setDrawer(false);
@@ -478,7 +491,7 @@ function NotesWindow({ onClose }) {
   const leaving = (ids) => {
     if (!ids.includes(activeId)) return;
     focusId.current = null;
-    setActiveId(arrange(notes.filter((n) => !ids.includes(n.id)), filter)[0]?.id || null);
+    setActiveId(arrange(notes.filter((n) => !ids.includes(n.id)), filter, links.orphans)[0]?.id || null);
   };
   const deleteNote = (id) => {
     if (filter.view !== "trash") leaving([id]);
@@ -527,11 +540,47 @@ function NotesWindow({ onClose }) {
     },
   };
 
-  const openNote = (id) => {
-    if (id !== activeId) focusId.current = null;
+  const openNote = (id, { focus = false } = {}) => {
+    if (id !== activeId) focusId.current = focus ? id : null;
+    setHistory(visit(history, activeId, id));
     setActiveId(id);
     setDrawer(false);
   };
+  // For links and other controls that go away with the note they are in: the editor takes the focus.
+  const followLink = (id) => {
+    if (notes.some((n) => n.id === id)) openNote(id, { focus: true });
+    else store.notify("The linked note no longer exists. It was permanently deleted.");
+  };
+
+  // Edits are in the store as soon as they are made, so leaving a note never waits for a save.
+  const canOpen = (id) => notes.some((n) => n.id === id && !n.deletedAt);
+  const back = step(history, "past", activeId, canOpen);
+  const forward = step(history, "future", activeId, canOpen);
+  const travel = (to) => {
+    if (!to) return;
+    focusId.current = document.activeElement?.closest(".ProseMirror") ? to.id : null;
+    setHistory(to.history);
+    setActiveId(to.id);
+  };
+  const travelRef = React.useRef(null);
+  travelRef.current = { back: () => travel(back), forward: () => travel(forward) };
+  React.useEffect(() => {
+    const onKey = (e) => {
+      const key = isMac ? (e.metaKey && !e.altKey && { "[": "back", "]": "forward" }[e.key])
+        : (e.altKey && !e.metaKey && { ArrowLeft: "back", ArrowRight: "forward" }[e.key]);
+      if (!key || e.ctrlKey || e.shiftKey || e.defaultPrevented || purging) return;
+      e.preventDefault(); // the browser's own Back would leave the page under the window
+      if (!graph) travelRef.current[key]();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [purging, graph]);
+  const navButtons = (
+    <span className="pkt-notes-editor__nav">
+      <IconButton icon="arrow-left" label="Back" size="sm" title={`Back (${isMac ? "⌘[" : "Alt+←"})`} disabled={!back} onClick={() => travel(back)} />
+      <IconButton icon="arrow-right" label="Forward" size="sm" title={`Forward (${isMac ? "⌘]" : "Alt+→"})`} disabled={!forward} onClick={() => travel(forward)} />
+    </span>
+  );
 
   const listActions = React.useRef(null);
   listActions.current = { open: openNote, remove: deleteNote, restore, menu: (id, at) => setMenu({ id, at }) };
@@ -574,13 +623,19 @@ function NotesWindow({ onClose }) {
       onMouseDown={(e) => { if (e.target === e.currentTarget) requestClose(); }}>
       <div ref={winRef} className={"pkt-notes-win" + (full ? " pkt-notes-win--full" : "")} role="dialog" aria-label="Notes" aria-modal="true">
         <div className="pkt-notes-head" inert={inert}>
-          <IconButton {...sidebarToggle} aria-expanded={sidebarOpen} onClick={toggleSidebar} />
+          <IconButton {...sidebarToggle} aria-expanded={sidebarOpen} disabled={graph} onClick={toggleSidebar} />
           <span className="pkt-notes-head__title">
             <span className="pkt-notes-head__icon"><Icon name="notebook-pen" size={14} /></span>
             Notes
           </span>
           {phase === "ready" ? <SaveStatus status={status} /> : null}
           <span className="pkt-notes-head__actions">
+            {narrow ? (
+              <IconButton icon="waypoints" label={graph ? "Back to notes" : "Graph view"} active={graph} aria-pressed={graph} disabled={phase !== "ready"} onClick={() => setGraph(!graph)} />
+            ) : phase === "ready" ? (
+              <SegmentedControl value={graph ? "graph" : "notes"} onChange={(v) => setGraph(v === "graph")}
+                options={[{ value: "notes", label: "Notes" }, { value: "graph", label: "Graph" }]} />
+            ) : null}
             <Button variant="secondary" size="sm" icon="plus" aria-label="New note" title="New note" disabled={phase !== "ready"} onClick={createNote}>
               <span className="pkt-notes-new__text">New note</span>
             </Button>
@@ -610,10 +665,20 @@ function NotesWindow({ onClose }) {
               <Button variant="secondary" size="sm" icon="rotate-ccw" onClick={store.start}>Try again</Button>
             </div>
           </div>
-        ) : <div className="pkt-notes-body" inert={inert}>
+        ) : <>
+        {graph ? (
+          <ErrorBoundary>
+            <React.Suspense fallback={<ToolLoading label="Loading graph…" />}>
+              <NotesGraph notes={notes} index={links} activeId={activeId}
+                onOpen={(id) => { setGraph(false); openNote(id, { focus: true }); }} />
+            </React.Suspense>
+          </ErrorBoundary>
+        ) : null}
+        {/* Hidden, not unmounted: the open editor keeps its undo history. */}
+        <div className="pkt-notes-body" inert={inert} style={graph ? { display: "none" } : undefined}>
           <div className={"pkt-notes-list" + (sidebarOpen ? "" : " pkt-notes-list--closed")}>
             <div className="pkt-notes-side">
-              <NotesNav notes={notes} library={library} filter={filter} onFilter={setFilter} actions={libraryActions} />
+              <NotesNav notes={notes} orphans={links.orphans} library={library} filter={filter} onFilter={setFilter} actions={libraryActions} />
               <div className="pkt-notes-results">
                 <div className="pkt-notes-search" role="search" ref={searchRef}>
                   <div className="pkt-notes-search__field">
@@ -641,7 +706,7 @@ function NotesWindow({ onClose }) {
                     <Button variant="danger" size="sm" icon="trash-2" onClick={askEmpty}>Empty Trash</Button>
                   </div>
                 ) : null}
-                <NotesList notes={notes} filter={filter} search={search} activeId={activeId} actions={listActions} />
+                <NotesList notes={notes} orphans={links.orphans} filter={filter} search={search} activeId={activeId} actions={listActions} />
               </div>
             </div>
           </div>
@@ -651,6 +716,7 @@ function NotesWindow({ onClose }) {
             <div className="pkt-notes-editor">
               {active.deletedAt ? (
                 <div className="pkt-notes-trashed">
+                  {navButtons}
                   <span className="pkt-notes-trashed__text">
                     In the Trash. Deleted {exactTime(active.deletedAt)}{active.deletedFrom ? ` from “${active.deletedFrom}”` : ""}.
                   </span>
@@ -658,7 +724,10 @@ function NotesWindow({ onClose }) {
                   <Button variant="danger" size="sm" icon="trash-2" onClick={() => askDelete(active)}>Delete permanently</Button>
                 </div>
               ) : <div className="pkt-notes-editor__meta">
-                <span>{active.titleManuallyEdited ? "Custom title" : "Automatic title"}</span>
+                <span className="pkt-notes-editor__nav">
+                  {navButtons}
+                  {active.titleManuallyEdited ? "Custom title" : "Automatic title"}
+                </span>
                 <span>Edited {relTime(active.updatedAt)}</span>
               </div>}
               <Input aria-label="Note title" value={active.title} placeholder={UNTITLED} readOnly={!!active.deletedAt}
@@ -673,9 +742,12 @@ function NotesWindow({ onClose }) {
                 <React.Suspense fallback={<ToolLoading />}>
                   <NotesEditor key={[active.id, versions[active.id] || 0, !!active.deletedAt].join(":")} note={active} readOnly={!!active.deletedAt}
                     noteActions={noteToggles(active)} autoFocus={focusId.current === active.id}
+                    linkable={() => arrangeNotes(notes.filter((n) => !n.deletedAt && n.id !== active.id))} onOpenNote={followLink}
                     onChange={(doc) => edit(active.id, setDoc, doc)} />
                 </React.Suspense>
               </ErrorBoundary>
+              {active.deletedAt ? null : <NoteLinks key={"links:" + active.id} note={active} notes={notes} index={links}
+                section={linksSection} onSection={setLinksSection} onOpen={followLink} />}
             </div>
           ) : (
             <div className="pkt-notes-empty">
@@ -683,7 +755,7 @@ function NotesWindow({ onClose }) {
                 hint="Create a note to jot something down. Notes are saved automatically in your browser." />
             </div>
           )}
-        </div>}
+        </div></>}
 
         {purging ? (
           <div className="pkt-notes-confirm">

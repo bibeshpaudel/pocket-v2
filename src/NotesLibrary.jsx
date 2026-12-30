@@ -232,10 +232,10 @@ export function Confirm({ title, text, action = "Delete", onConfirm, onCancel })
 
 /** `filter` is { view, tag }. `actions` has createFolder(name), renameFolder(id, name),
     deleteFolder(id), createTag(name) and deleteTag(tag). */
-export function NotesNav({ notes, library, filter, onFilter, actions }) {
+export function NotesNav({ notes, orphans, library, filter, onFilter, actions }) {
   const { folders, tags } = library;
   const { view, tag } = filter;
-  const counts = React.useMemo(() => countNotes(notes, view), [notes, view]);
+  const counts = React.useMemo(() => countNotes(notes, view, orphans), [notes, view, orphans]);
   const [open, setOpen] = React.useState(false); // only matters where the disclosure is shown
   const [menu, setMenu] = React.useState(null); // { at, folder } or { at, tag }
   const [task, setTask] = React.useState(null); // { type: "create" | "rename" | "delete", folder?, tag? }
@@ -252,7 +252,7 @@ export function NotesNav({ notes, library, filter, onFilter, actions }) {
   const createTag = () => { actions.createTag(wanted); setFind(""); };
   const pickTag = (t) => show({ view, tag: t === tag ? null : t });
 
-  const viewName = view === "all" ? "All Notes" : view === "favorites" ? "Favorites" : view === "trash" ? "Trash" : view === "unfiled" ? "Unfiled"
+  const viewName = view === "all" ? "All Notes" : view === "favorites" ? "Favorites" : view === "orphans" ? "Orphan Notes" : view === "trash" ? "Trash" : view === "unfiled" ? "Unfiled"
     : folders.find((f) => f.id === view)?.name;
 
   return (
@@ -265,6 +265,7 @@ export function NotesNav({ notes, library, filter, onFilter, actions }) {
       <div className={"pkt-notes-nav__body" + (open ? "" : " pkt-notes-nav__body--closed")}>
         <NavItem icon="notebook-text" name="All Notes" count={count("all")} on={view === "all"} onClick={() => show({ view: "all", tag: null })} />
         <NavItem icon="star" name="Favorites" count={count("favorites")} on={view === "favorites"} onClick={() => show({ view: "favorites", tag: null })} />
+        <NavItem icon="unlink" name="Orphan Notes" count={count("orphans")} on={view === "orphans"} onClick={() => show({ view: "orphans", tag: null })} />
         <NavItem icon="trash-2" name="Trash" count={count("trash")} on={view === "trash"} onClick={() => show({ view: "trash", tag: null })} />
 
         <div className="pkt-notes-nav__head">

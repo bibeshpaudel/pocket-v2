@@ -305,10 +305,20 @@ The old localStorage keys `pocket-notes` / `pocket-notes-library` are imported o
 there); they are read again only if an older build changes them. They are the live storage only where IndexedDB doesn't work. If the notes have moved
 (`pocket-notes-storage`) and IndexedDB fails, show the error: never fall back to the outdated backup.
 
+**notes links** (`src/notes-links.js` engine, unit-tested; `NotePicker.jsx` picker; `NoteLinks.jsx` backlinks/outgoing/related row under the editor):
+a link to a note is Tiptap's ordinary link mark with the address `#note/<id>`, so renaming never breaks it. Nothing else is stored: backlinks, orphans,
+related notes and the graph all derive from `createLinkIndexer()`, which returns the **same index object** until a relationship changes. Memoize on it,
+and never derive links per keystroke elsewhere. A plain click (or Alt+Enter) follows a note link, handled as a DOM `click` because the browser would open it
+itself in a read-only (trashed) note; external links still need Ctrl/⌘+click. An orphan has no link to or from another note outside the Trash.
+**notes history** (`src/notes-history.js`, unit-tested): back/forward ids for the session (Alt+←/→, ⌘[ / ⌘] on macOS); trashed and purged notes are skipped.
+**notes graph** (`src/NotesGraph.jsx` lazy view + `notes-graph-canvas.js` drawing/d3 + `notes-graph.js` pure nodes/edges, unit-tested): only fetched when opened;
+keep d3 out of the other notes files. It replaces the list and editor, which stay mounted but hidden so undo history survives. Canvas colours come from the
+tokens, the simulation stops once settled, reduced motion computes the layout without animating, and "Show as list" is the accessible equivalent.
+
 **notes trash** (`trashNote` / `restoreNote` in `src/notes-library.js`, UI in `src/Notes.jsx`): a trashed note has `deletedAt`, and keeps its folder, tags
 and flags plus the folder's name in `deletedFrom`. Every view except "trash" leaves it out, so search does too. Restoring goes to the same folder, else one
 with the same name, else Unfiled with a notice. Notes are never purged automatically; permanent deletion always goes through the confirm step.
-Extra deps installed: `@tiptap/*` (notes editor, lazy chunk), `blueimp-md5`, `hash-wasm`, `qrcode`, `react-router-dom`, `heic-to` +
+Extra deps installed: `@tiptap/*` (notes editor, lazy chunk), `d3-force`/`d3-zoom`/`d3-drag`/`d3-selection` (notes graph, lazy chunk), `blueimp-md5`, `hash-wasm`, `qrcode`, `react-router-dom`, `heic-to` +
 `heic2any` (HEIC decode for the image tools — `heic-to` primary, `heic2any` fallback; both lazy,
 own chunks), `@peculiar/x509`@^1 (cert-inspector X.509 parsing, lazy chunk), `mermaid` (mermaid editor, lazy
 chunk), `pdfjs-dist` (pdf-to-text) + `pdf-lib` (merge-pdfs) + `mammoth` (word-to-pdf via print engine),

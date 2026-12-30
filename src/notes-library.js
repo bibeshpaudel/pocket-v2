@@ -131,18 +131,20 @@ export function loadLibrary(storedNotes, stored) {
   return { notes, library };
 }
 
-/** `view` is "all", "favorites", "unfiled", "trash" or a folder id. Only "trash" has deleted notes. */
-function inView(note, view) {
+/** `view` is "all", "favorites", "orphans", "unfiled", "trash" or a folder id. Only "trash" has deleted
+    notes. `orphans` is the Set of ids from the link index (notes-links.js). */
+function inView(note, view, orphans) {
   if (view === "trash" || note.deletedAt) return view === "trash" && !!note.deletedAt;
   if (view === "all") return true;
   if (view === "favorites") return !!note.favorite;
+  if (view === "orphans") return !!orphans?.has(note.id);
   if (view === "unfiled") return !note.folderId;
   return note.folderId === view;
 }
 
 /** The notes of a view, narrowed to a tag if one is given. */
-export function selectNotes(notes, view, tag) {
-  return notes.filter((n) => inView(n, view) && (!tag || !!n.tags?.includes(tag)));
+export function selectNotes(notes, view, tag, orphans) {
+  return notes.filter((n) => inView(n, view, orphans) && (!tag || !!n.tags?.includes(tag)));
 }
 
 /** Pinned notes first; within each group, newest-edited first. */
@@ -156,8 +158,9 @@ export function arrangeTrash(notes) {
 }
 
 /** How many notes each view has, and how many each tag has within `view`. */
-export function countNotes(notes, view) {
+export function countNotes(notes, view, orphans) {
   const views = new Map([["all", 0], ["favorites", 0], ["unfiled", 0], ["trash", 0]]);
+  if (orphans) views.set("orphans", orphans.size);
   const tags = new Map();
   const add = (map, key) => map.set(key, (map.get(key) || 0) + 1);
   for (const n of notes) {
@@ -167,7 +170,7 @@ export function countNotes(notes, view) {
       if (n.favorite) add(views, "favorites");
       add(views, n.folderId || "unfiled");
     }
-    if (inView(n, view)) for (const t of n.tags || []) add(tags, t);
+    if (inView(n, view, orphans)) for (const t of n.tags || []) add(tags, t);
   }
   return { views, tags };
 }
