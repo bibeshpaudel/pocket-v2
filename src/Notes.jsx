@@ -1,6 +1,7 @@
 // Pocket app — quick notes. A top-bar button opens a notes window (modal) with a
 // list of notes + a rich-text editor (NotesEditor.jsx). Everything is kept in localStorage
-// ("pocket-notes") and saved on every keystroke — 100% client-side, nothing leaves the browser.
+// ("pocket-notes", and "pocket-notes-library" for folders and tags) and saved on every
+// keystroke — 100% client-side, nothing leaves the browser.
 // App-level UI assembled from DS primitives (Icon/IconButton/Button/Input + tokens).
 import React from "react";
 import { createPortal, flushSync } from "react-dom";
@@ -13,11 +14,17 @@ import { ErrorBoundary, ToolLoading } from "./ErrorBoundary.jsx";
 import { UNTITLED, normalizeNote, setTitle, displayTitle } from "./notes-title.js";
 import { setDoc } from "./notes-doc.js";
 import { normalizeQuery, queryTerms, searchNotes, excerpt, highlight } from "./notes-search.js";
+import {
+  addFolder, addTag, arrangeNotes, deleteFolder, deleteTag, findTag, loadLibrary, moveNote, renameFolder,
+  selectNotes, tagNote, untagNote,
+} from "./notes-library.js";
+import { NotesMenu, NotesNav, NoteOrganizer, menuPosition } from "./NotesLibrary.jsx";
 
 // The editor library only downloads when a note is first opened.
 const NotesEditor = React.lazy(() => import("./NotesEditor.jsx"));
 
 const STORE_KEY = "pocket-notes";
+const LIBRARY_KEY = "pocket-notes-library";
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
 function loadNotes() {
@@ -28,9 +35,14 @@ function loadNotes() {
     return [];
   }
 }
-function saveNotes(notes) {
+function loadAll() {
+  let library = null;
+  try { library = JSON.parse(localStorage.getItem(LIBRARY_KEY)); } catch (e) { /* start with none */ }
+  return loadLibrary(loadNotes(), library);
+}
+function save(key, value) {
   try {
-    localStorage.setItem(STORE_KEY, JSON.stringify(notes));
+    localStorage.setItem(key, JSON.stringify(value));
     return true;
   } catch (e) {
     return false; // quota / private mode
@@ -38,8 +50,8 @@ function saveNotes(notes) {
 }
 
 // Stable-ish id without Date.now/Math.random restrictions elsewhere — fine here (browser runtime).
-function newId() {
-  return "n_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 7);
+function newId(prefix) {
+  return prefix + "_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 7);
 }
 
 const PREVIEW_MAX = 200; // the list shows far less than this
@@ -99,7 +111,7 @@ const css = `
 .pkt-notes-head__actions { flex: none; margin-left: auto; display: inline-flex; align-items: center; gap: var(--space-1); }
 .pkt-notes-body { position: relative; flex: 1; min-height: 0; display: flex; overflow: hidden; }
 .pkt-notes-list {
-  --pkt-notes-side: 260px;
+  --pkt-notes-side: 450px;
   flex: none; width: var(--pkt-notes-side); min-height: 0; overflow: hidden;
   display: flex; flex-direction: column; background: var(--surface-app);
   border-right: 1px solid var(--border-subtle);
@@ -110,14 +122,18 @@ const css = `
   width: 0; border-right-width: 0; visibility: hidden;
   transition: width var(--duration-base) var(--ease-out), visibility var(--duration-base);
 }
-.pkt-notes-search { flex: none; box-sizing: border-box; width: var(--pkt-notes-side); padding: var(--space-2) var(--space-2) 0; }
+/* Fixed inner width: nothing reflows while the sidebar slides. */
+.pkt-notes-side { flex: 1; width: var(--pkt-notes-side); min-height: 0; display: flex; }
+.pkt-notes-results { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.pkt-notes-search { flex: none; padding: var(--space-2) var(--space-2) 0; }
 .pkt-notes-search__field { position: relative; display: flex; align-items: center; color: var(--text-tertiary); }
 .pkt-notes-search__icon { position: absolute; left: var(--space-3); display: inline-flex; pointer-events: none; }
 .pkt-notes-search__clear { position: absolute; right: var(--space-1); display: inline-flex; }
 .pkt-notes-search__count { padding: var(--space-2) var(--space-2) 0; font-size: 12px; color: var(--text-tertiary); }
-/* Fixed inner width: rows don't reflow while the sidebar slides. */
-.pkt-notes-list__scroll { flex: 1; width: var(--pkt-notes-side); min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--space-2) var(--space-2); }
+.pkt-notes-list__scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--space-2) var(--space-2); }
 .pkt-notes-list__none { padding: var(--space-3) var(--space-2); font-size: 12px; color: var(--text-tertiary); }
+.pkt-notes-list__head { display: flex; align-items: center; gap: var(--space-1); padding: var(--space-1) var(--space-2); font-size: var(--text-xs); font-weight: var(--weight-semibold); color: var(--text-tertiary); }
+.pkt-notes-list__head:not(:first-child) { margin-top: var(--space-2); }
 .pkt-notes-row { position: relative; margin-bottom: var(--space-1); }
 .pkt-notes-item {
   width: 100%; text-align: left; cursor: pointer;
@@ -127,20 +143,31 @@ const css = `
 }
 .pkt-notes-row:hover .pkt-notes-item { background: var(--surface-hover); }
 .pkt-notes-item--on { background: var(--surface-hover); border-color: var(--border-default); }
-.pkt-notes-item__title { padding-right: var(--space-6); font-size: var(--text-sm); font-weight: var(--weight-semibold); color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pkt-notes-item__top { display: flex; align-items: center; gap: var(--space-1); }
+.pkt-notes-item__title { min-width: 0; font-size: var(--text-sm); font-weight: var(--weight-semibold); color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pkt-notes-item__flag { flex: none; display: inline-flex; color: var(--text-accent); }
+.pkt-notes-item__tags { font-size: 12px; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pkt-notes-item__sub { font-size: 12px; color: var(--text-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pkt-notes-item__sub--found { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
 .pkt-notes-item mark { border-radius: var(--radius-sm); background: var(--accent-soft); color: var(--text-accent); font-weight: var(--weight-semibold); }
-.pkt-notes-item__del { position: absolute; top: 6px; right: 6px; opacity: 0; transition: opacity var(--duration-fast) var(--ease-out); }
-.pkt-notes-row:hover .pkt-notes-item__del, .pkt-notes-row:focus-within .pkt-notes-item__del,
-.pkt-notes-item--on + .pkt-notes-item__del { opacity: 1; }
-@media (hover: none) { .pkt-notes-item__del { opacity: 1; } }
+.pkt-notes-item__actions { position: absolute; top: 6px; right: 6px; display: inline-flex; opacity: 0; transition: opacity var(--duration-fast) var(--ease-out); }
+.pkt-notes-row:hover .pkt-notes-item__actions, .pkt-notes-row:focus-within .pkt-notes-item__actions,
+.pkt-notes-item--on + .pkt-notes-item__actions { opacity: 1; }
+/* The title only makes room for the buttons while they show. */
+.pkt-notes-row:hover .pkt-notes-item__top, .pkt-notes-row:focus-within .pkt-notes-item__top,
+.pkt-notes-item--on .pkt-notes-item__top { padding-right: 54px; }
+@media (hover: none) { .pkt-notes-item__actions { opacity: 1; } .pkt-notes-item .pkt-notes-item__top { padding-right: 54px; } }
 .pkt-notes-scrim { display: none; }
 .pkt-notes-editor { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4); }
 .pkt-notes-editor__meta { flex: none; display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); font-size: 12px; color: var(--text-tertiary); white-space: nowrap; }
 .pkt-notes-empty { flex: 1; min-width: 0; min-height: 0; overflow: auto; display: flex; padding: var(--space-4); }
 .pkt-notes-empty > * { margin: auto; }
 
+/* The folders and tags stack above the notes (see NotesLibrary.jsx). */
+@media (max-width: 1100px) {
+  .pkt-notes-list { --pkt-notes-side: 260px; }
+  .pkt-notes-side { flex-direction: column; }
+}
 @media (max-width: 900px) {
   .pkt-notes-list { --pkt-notes-side: 220px; }
 }
@@ -171,7 +198,7 @@ const css = `
 }
 @media (prefers-reduced-motion: reduce) {
   .pkt-notes-overlay, .pkt-notes-overlay .pkt-notes-win { animation: none; }
-  .pkt-notes-list, .pkt-notes-list--closed, .pkt-notes-item__del { transition: none; }
+  .pkt-notes-list, .pkt-notes-list--closed, .pkt-notes-item__actions { transition: none; }
 }
 `;
 if (typeof document !== "undefined" && !document.getElementById("pkt-css-notes")) {
@@ -202,16 +229,29 @@ const Highlighted = ({ text, terms }) =>
 // `when` is passed in, already formatted, so a memoized row still updates as time passes.
 const NoteRow = React.memo(function NoteRow({ note, on, when, terms, actions }) {
   const found = excerpt(note, terms);
+  const openMenu = (e) => { e.preventDefault(); actions.current.menu(note.id, menuPosition(e)); };
   return (
     <div className="pkt-notes-row">
       <button type="button" className={"pkt-notes-item" + (on ? " pkt-notes-item--on" : "")}
-        onClick={() => actions.current.open(note.id)}>
-        <span className="pkt-notes-item__title"><Highlighted text={displayTitle(note)} terms={terms} /></span>
+        onClick={() => actions.current.open(note.id)} onContextMenu={openMenu}>
+        <span className="pkt-notes-item__top">
+          <span className="pkt-notes-item__title"><Highlighted text={displayTitle(note)} terms={terms} /></span>
+          {note.pinned ? <span className="pkt-notes-item__flag" role="img" aria-label="Pinned" title="Pinned"><Icon name="pin" size={12} /></span> : null}
+          {note.favorite ? (
+            <span className="pkt-notes-item__flag" role="img" aria-label="Favorite" title="Favorite">
+              <Icon name="star" size={12} style={{ fill: "currentColor" }} />
+            </span>
+          ) : null}
+        </span>
         <span className={"pkt-notes-item__sub" + (found ? " pkt-notes-item__sub--found" : "")}>
           {when} · <Highlighted text={found || previewOf(note)} terms={terms} />
         </span>
+        {note.tags?.length ? (
+          <span className="pkt-notes-item__tags"><Highlighted text={note.tags.map((t) => "#" + t).join("  ")} terms={terms} /></span>
+        ) : null}
       </button>
-      <span className="pkt-notes-item__del">
+      <span className="pkt-notes-item__actions">
+        <IconButton icon="ellipsis" label="Note actions" size="sm" aria-haspopup="menu" onClick={openMenu} />
         <IconButton icon="trash-2" label="Delete note" size="sm" onClick={() => actions.current.remove(note.id)} />
       </span>
     </div>
@@ -219,20 +259,21 @@ const NoteRow = React.memo(function NoteRow({ note, on, when, terms, actions }) 
 });
 
 // The results for `search` (a normalized query). Memoized, so typing in the search field
-// doesn't wait for it. `actions` is a ref to { open(id), remove(id) }.
-const NotesList = React.memo(function NotesList({ notes, search, activeId, actions }) {
+// doesn't wait for it. `actions` is a ref to { open(id), remove(id), menu(id, position) }.
+const NotesList = React.memo(function NotesList({ notes, filter, search, activeId, actions }) {
   const scroller = React.useRef(null);
   const [limit, setLimit] = React.useState(PAGE);
   React.useLayoutEffect(() => {
     scroller.current.scrollTop = 0;
     setLimit(PAGE);
-  }, [search]);
+  }, [search, filter]);
 
-  // Newest-edited first.
-  const ordered = React.useMemo(() => [...notes].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)), [notes]);
+  const ordered = React.useMemo(() => arrangeNotes(selectNotes(notes, filter.view, filter.tag)), [notes, filter]);
   const terms = React.useMemo(() => queryTerms(search), [search]);
   const results = React.useMemo(() => searchNotes(ordered, terms), [ordered, terms]);
   const searching = terms.length > 0 && notes.length > 0;
+  const pinned = React.useMemo(() => results.filter((n) => n.pinned).length, [results]);
+  const everything = filter.view === "all" && !filter.tag;
 
   const onScroll = (e) => {
     const { scrollTop, clientHeight, scrollHeight } = e.currentTarget;
@@ -248,22 +289,34 @@ const NotesList = React.memo(function NotesList({ notes, search, activeId, actio
         {notes.length === 0 ? (
           <div className="pkt-notes-list__none">No notes yet. Create one to get started.</div>
         ) : results.length === 0 ? (
-          <EmptyState icon="search-x" title={`No notes match “${search}”`} hint="Try fewer or different words."
-            style={{ overflowWrap: "anywhere" }} />
-        ) : results.slice(0, limit).map((n) => (
-          <NoteRow key={n.id} note={n} on={n.id === activeId} when={relTime(n.updatedAt)} terms={terms} actions={actions} />
-        ))}
+          searching ? (
+            <EmptyState icon="search-x" title={`No notes match “${search}”`}
+              hint={everything ? "Try fewer or different words." : "Only the selected folder, tag or filter was searched. Choose All Notes to search everything."}
+              style={{ overflowWrap: "anywhere" }} />
+          ) : filter.view === "favorites" && !filter.tag ? (
+            <EmptyState icon="star" title="No favorites yet" hint="Use the star in the editor toolbar to add one." />
+          ) : (
+            <EmptyState icon="notebook-text" title="No notes here" />
+          )
+        ) : results.slice(0, limit).flatMap((n, i) => [
+          // Headings and rows are siblings with keys, so a row keeps its element when it is pinned.
+          pinned && i === 0 ? <div key="head:pinned" className="pkt-notes-list__head"><Icon name="pin" size={12} />Pinned</div> : null,
+          pinned && i === pinned ? <div key="head:rest" className="pkt-notes-list__head">Other notes</div> : null,
+          <NoteRow key={n.id} note={n} on={n.id === activeId} when={relTime(n.updatedAt)} terms={terms} actions={actions} />,
+        ])}
       </div>
     </>
   );
 });
 
 function NotesWindow({ onClose }) {
-  const [notes, setNotes] = React.useState(loadNotes);
-  const [activeId, setActiveId] = React.useState(() => {
-    const n = loadNotes();
-    return n.length ? n[0].id : null;
-  });
+  const [initial] = React.useState(loadAll);
+  const [notes, setNotes] = React.useState(initial.notes);
+  const [library, setLibrary] = React.useState(initial.library);
+  const [activeId, setActiveId] = React.useState(initial.notes.length ? initial.notes[0].id : null);
+  const [filter, setFilter] = React.useState({ view: "all", tag: null });
+  const [menu, setMenu] = React.useState(null); // { id, at } while a note's context menu is open
+  const closeMenu = React.useCallback(() => setMenu(null), []);
 
   // Layout only: the docked sidebar and the phone drawer keep separate open states.
   const narrow = useMediaQuery(NARROW_QUERY);
@@ -314,9 +367,12 @@ function NotesWindow({ onClose }) {
     return () => clearTimeout(t);
   }, [closing, onClose]);
 
-  // Autosave: persist on every change to notes.
-  const [saved, setSaved] = React.useState(true);
-  React.useEffect(() => { setSaved(saveNotes(notes)); }, [notes]);
+  // Autosave: persist on every change.
+  const [notesSaved, setNotesSaved] = React.useState(true);
+  const [librarySaved, setLibrarySaved] = React.useState(true);
+  React.useEffect(() => { setNotesSaved(save(STORE_KEY, notes)); }, [notes]);
+  React.useEffect(() => { setLibrarySaved(save(LIBRARY_KEY, library)); }, [library]);
+  const saved = notesSaved && librarySaved;
 
   // Focus the editor when the window opens and on "New note", not when picking from the list.
   const focusId = React.useRef(activeId);
@@ -334,7 +390,11 @@ function NotesWindow({ onClose }) {
   const active = notes.find((n) => n.id === activeId) || null;
 
   const createNote = () => {
-    const note = normalizeNote({ id: newId(), content: "", updatedAt: Date.now() });
+    // It joins the folder and tag being viewed; a blank favorite makes no sense, so leave that view.
+    let note = normalizeNote({ id: newId("n"), content: "", updatedAt: Date.now() });
+    if (library.folders.some((f) => f.id === filter.view)) note = moveNote(note, filter.view);
+    if (filter.tag) note = tagNote(note, filter.tag);
+    if (filter.view === "favorites") setFilter({ ...filter, view: "all" });
     setNotes((prev) => [note, ...prev]);
     focusId.current = note.id;
     setActiveId(note.id);
@@ -352,12 +412,39 @@ function NotesWindow({ onClose }) {
     setNotes((prev) => prev.map((n) => (n.id === activeId ? normalizeNote(n) : n)));
   };
 
+  // Deleting the open note opens the first one left in the current view.
   const deleteNote = (id) => {
-    setNotes((prev) => {
-      const next = prev.filter((n) => n.id !== id);
-      if (id === activeId) setActiveId(next.length ? next[0].id : null);
-      return next;
-    });
+    const next = notes.filter((n) => n.id !== id);
+    if (id === activeId) setActiveId(arrangeNotes(selectNotes(next, filter.view, filter.tag))[0]?.id || null);
+    setNotes(next);
+  };
+
+  // Organizing a note leaves updatedAt alone: it isn't an edit.
+  const organize = (id, change) => setNotes((prev) => prev.map((n) => (n.id === id ? change(n) : n)));
+  const togglePin = (id) => organize(id, (n) => ({ ...n, pinned: !n.pinned }));
+  const toggleFavorite = (id) => organize(id, (n) => ({ ...n, favorite: !n.favorite }));
+  const addTags = (id, names) => {
+    const next = names.reduce(addTag, library);
+    setLibrary(next);
+    organize(id, (n) => names.reduce((note, name) => tagNote(note, findTag(next.tags, name)), n));
+  };
+  const apply = (next) => { setNotes(next.notes); setLibrary(next.library); };
+  const libraryActions = {
+    createFolder: (name) => {
+      const id = newId("f");
+      setLibrary(addFolder(library, id, name));
+      setFilter({ view: id, tag: null });
+    },
+    renameFolder: (id, name) => setLibrary(renameFolder(library, id, name)),
+    deleteFolder: (id) => {
+      apply(deleteFolder({ notes, library }, id));
+      if (filter.view === id) setFilter({ view: "all", tag: null });
+    },
+    createTag: (name) => setLibrary(addTag(library, name)),
+    deleteTag: (tag) => {
+      apply(deleteTag({ notes, library }, tag));
+      if (filter.tag === tag) setFilter({ ...filter, tag: null });
+    },
   };
 
   const openNote = (id) => {
@@ -367,7 +454,27 @@ function NotesWindow({ onClose }) {
   };
 
   const listActions = React.useRef(null);
-  listActions.current = { open: openNote, remove: deleteNote };
+  listActions.current = { open: openNote, remove: deleteNote, menu: (id, at) => setMenu({ id, at }) };
+
+  // The same two toggles in the editor toolbar and in the context menu.
+  const noteToggles = (n) => [
+    { id: "pin", icon: "pin", label: n.pinned ? "Unpin note" : "Pin note", on: !!n.pinned, run: () => togglePin(n.id) },
+    { id: "favorite", icon: "star", label: n.favorite ? "Remove from favorites" : "Add to favorites", on: !!n.favorite, run: () => toggleFavorite(n.id) },
+  ];
+  const menuNote = menu && notes.find((n) => n.id === menu.id);
+  const menuItems = menuNote && [
+    ...noteToggles(menuNote),
+    ...(library.folders.length ? ["---", {
+      group: "Move to folder",
+      items: [
+        { id: "unfiled", icon: "inbox", label: "Unfiled", checked: !menuNote.folderId, run: () => organize(menuNote.id, (n) => moveNote(n, null)) },
+        ...library.folders.map((f) => (
+          { id: f.id, icon: "folder", label: f.name, checked: menuNote.folderId === f.id, run: () => organize(menuNote.id, (n) => moveNote(n, f.id)) })),
+      ],
+    }] : []),
+    "---",
+    { icon: "trash-2", label: "Delete note", danger: true, run: () => deleteNote(menuNote.id) },
+  ];
 
   const sidebarToggle = sidebarOpen
     ? { icon: "panel-left-close", label: "Hide notes list" }
@@ -409,27 +516,32 @@ function NotesWindow({ onClose }) {
 
         <div className="pkt-notes-body">
           <div className={"pkt-notes-list" + (sidebarOpen ? "" : " pkt-notes-list--closed")}>
-            <div className="pkt-notes-search" role="search" ref={searchRef}>
-              <div className="pkt-notes-search__field">
-                <Input aria-label="Search notes" placeholder="Search notes…" title={`Search notes (${isMac ? "⌘F" : "Ctrl+F"})`}
-                  value={query} onChange={(e) => setQuery(e.target.value)}
-                  onKeyDown={(e) => {
-                    // Escape clears the search first; pressed again, it closes the window.
-                    if (e.key !== "Escape" || !query) return;
-                    e.stopPropagation();
-                    if (!e.nativeEvent.isComposing) clearSearch();
-                  }}
-                  autoComplete="off" spellCheck={false}
-                  style={{ paddingLeft: "var(--space-8)", paddingRight: "var(--space-8)" }} />
-                <span className="pkt-notes-search__icon"><Icon name="search" size={14} /></span>
-                {query ? (
-                  <span className="pkt-notes-search__clear">
-                    <IconButton icon="x" label="Clear search" size="sm" onClick={clearSearch} />
-                  </span>
-                ) : null}
+            <div className="pkt-notes-side">
+              <NotesNav notes={notes} library={library} filter={filter} onFilter={setFilter} actions={libraryActions} />
+              <div className="pkt-notes-results">
+                <div className="pkt-notes-search" role="search" ref={searchRef}>
+                  <div className="pkt-notes-search__field">
+                    <Input aria-label="Search notes" placeholder="Search notes…" title={`Search notes (${isMac ? "⌘F" : "Ctrl+F"})`}
+                      value={query} onChange={(e) => setQuery(e.target.value)}
+                      onKeyDown={(e) => {
+                        // Escape clears the search first; pressed again, it closes the window.
+                        if (e.key !== "Escape" || !query) return;
+                        e.stopPropagation();
+                        if (!e.nativeEvent.isComposing) clearSearch();
+                      }}
+                      autoComplete="off" spellCheck={false}
+                      style={{ paddingLeft: "var(--space-8)", paddingRight: "var(--space-8)" }} />
+                    <span className="pkt-notes-search__icon"><Icon name="search" size={14} /></span>
+                    {query ? (
+                      <span className="pkt-notes-search__clear">
+                        <IconButton icon="x" label="Clear search" size="sm" onClick={clearSearch} />
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+                <NotesList notes={notes} filter={filter} search={search} activeId={activeId} actions={listActions} />
               </div>
             </div>
-            <NotesList notes={notes} search={search} activeId={activeId} actions={listActions} />
           </div>
           {narrow && drawer ? <div className="pkt-notes-scrim" onClick={() => setDrawer(false)} /> : null}
 
@@ -443,9 +555,13 @@ function NotesWindow({ onClose }) {
                 onChange={(e) => updateActive(setTitle, e.target.value)}
                 onBlur={restoreTitle}
                 style={{ flex: "none" }} />
+              <NoteOrganizer key={active.id} note={active} library={library}
+                onMove={(folderId) => organize(active.id, (n) => moveNote(n, folderId))}
+                onAddTags={(names) => addTags(active.id, names)}
+                onRemoveTag={(tag) => organize(active.id, (n) => untagNote(n, tag))} />
               <ErrorBoundary resetKey={active.id}>
                 <React.Suspense fallback={<ToolLoading />}>
-                  <NotesEditor key={active.id} note={active} autoFocus={focusId.current === active.id}
+                  <NotesEditor key={active.id} note={active} noteActions={noteToggles(active)} autoFocus={focusId.current === active.id}
                     onChange={(doc) => updateActive(setDoc, doc)} />
                 </React.Suspense>
               </ErrorBoundary>
@@ -458,6 +574,7 @@ function NotesWindow({ onClose }) {
           )}
         </div>
       </div>
+      {menuNote ? <NotesMenu at={menu.at} label="Note actions" items={menuItems} onClose={closeMenu} /> : null}
     </div>,
     document.body
   );

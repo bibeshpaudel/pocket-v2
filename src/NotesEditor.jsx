@@ -69,6 +69,7 @@ const css = `
 }
 .pkt-rte__link { gap: var(--space-2); }
 .pkt-rte__div { width: 1px; height: 18px; margin: 0 var(--space-1); background: var(--border-default); }
+.pkt-rte__note { display: inline-flex; gap: 2px; margin-left: auto; }
 .pkt-rte__scroll { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; overscroll-behavior: contain; cursor: text; }
 .pkt-rte__scroll > div { flex: 1; display: flex; flex-direction: column; }
 .pkt-rte .ProseMirror {
@@ -143,7 +144,8 @@ function LinkBar({ initial, existing, onApply, onRemove, onCancel }) {
   );
 }
 
-export default function NotesEditor({ note, autoFocus, onChange }) {
+/** `noteActions` are toolbar toggles for the note itself: { id, icon, label, on, run }. */
+export default function NotesEditor({ note, noteActions = [], autoFocus, onChange }) {
   const [link, setLink] = React.useState(null); // { url, existing } while the link bar is open
   const openLinkBar = React.useRef(null);
   // The editor is created once, so it must reach the latest callback through a ref.
@@ -245,6 +247,12 @@ export default function NotesEditor({ note, autoFocus, onChange }) {
             })}
           </React.Fragment>
         ))}
+        <span className="pkt-rte__note">
+          {noteActions.map((a) => (
+            <IconButton key={a.id} size="sm" icon={a.icon} label={a.label} active={a.on} fill
+              onMouseDown={keepSelection} onClick={a.run} />
+          ))}
+        </span>
       </div>
       {link ? <LinkBar initial={link.url} existing={link.existing} onApply={applyLink} onRemove={removeLink} onCancel={closeLinkBar} /> : null}
       <div className="pkt-rte__scroll">

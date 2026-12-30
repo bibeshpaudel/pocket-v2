@@ -290,6 +290,11 @@ title or content. Folded text is cached per note object in a WeakMap, so never m
 length (highlight positions depend on it). Results follow the field through `useDeferredValue`, and rows render 60 at a time.
 Ctrl/⌘+F is bound on `document` only while the notes window is open, so it runs before the Markdown tool's `window` listener.
 
+**notes organizing** (`src/notes-library.js` engine, unit-tested + `src/NotesLibrary.jsx` nav, context menu, folder/tags row): a note may
+carry `pinned`, `favorite`, `folderId` and `tags` (names); folders and all known tags live in `pocket-notes-library`. None of these
+actions touch `updatedAt`, so organizing never reorders the list. Deleting a folder only clears `folderId` ("Unfiled"), and a note whose
+folder is missing loads as unfiled. Names are compared with `nameKey()` (case, accent form and spacing ignored). Always sort with
+`arrangeNotes()` (pinned first) before `searchNotes()`, which keeps the order it is given.
 Extra deps installed: `@tiptap/*` (notes editor, lazy chunk), `blueimp-md5`, `hash-wasm`, `qrcode`, `react-router-dom`, `heic-to` +
 `heic2any` (HEIC decode for the image tools — `heic-to` primary, `heic2any` fallback; both lazy,
 own chunks), `@peculiar/x509`@^1 (cert-inspector X.509 parsing, lazy chunk), `mermaid` (mermaid editor, lazy

@@ -41,6 +41,13 @@ describe("searchNotes", () => {
     expect(find([note("x", "ΟΔΟΣ")], "οδοσ")).toEqual(["x"]);
   });
 
+  it("matches tags, with or without #, alongside other keywords", () => {
+    const tagged = [{ ...notes[0], tags: ["To Do", "Errands"] }, notes[1]];
+    expect(find(tagged, "errands")).toEqual(["a"]);
+    expect(find(tagged, "#to do milk")).toEqual(["a"]);
+    expect(find(tagged, "#milk")).toEqual([]);
+  });
+
   it("sees edits", () => {
     expect(find([setContent(notes[2], "zebra")], "zebra")).toEqual(["c"]);
   });

@@ -1,13 +1,13 @@
-// Pocket Notes — instant search over titles and full contents. Pure: no DOM or storage.
+// Pocket Notes — instant search over titles, tags and full contents. Pure: no DOM or storage.
 //
-// A query is a set of keywords; a note matches when each one appears somewhere in its title
-// or content. Results keep the order of the notes passed in.
+// A query is a set of keywords; a note matches when each one appears somewhere in its title,
+// tags ("#tag" works too) or content. Results keep the order of the notes passed in.
 import { displayTitle } from "./notes-title.js";
 
 const BEFORE = 24; // context kept before the match an excerpt is built around
 const AFTER = 140;
 
-const collapse = (s) => s.normalize("NFC").replace(/\s+/g, " ").trim();
+export const collapse = (s) => s.normalize("NFC").replace(/\s+/g, " ").trim();
 
 // Case-folding that keeps the length, so a position in the result is the same position in the
 // original. "İ" is the one character toLowerCase() lengthens; "ς" is "σ" at the end of a word.
@@ -30,7 +30,8 @@ function entryOf(note) {
   let entry = index.get(note);
   if (!entry) {
     const text = collapse(note.content);
-    entry = { title: fold(collapse(displayTitle(note))), text, folded: fold(text) };
+    const tags = (note.tags || []).map((t) => "#" + fold(t)).join(" ");
+    entry = { title: fold(collapse(displayTitle(note))), tags, text, folded: fold(text) };
     index.set(note, entry);
   }
   return entry;
@@ -39,8 +40,8 @@ function entryOf(note) {
 export function searchNotes(notes, terms) {
   if (!terms.length) return notes;
   return notes.filter((note) => {
-    const { title, folded } = entryOf(note);
-    return terms.every((t) => title.includes(t) || folded.includes(t));
+    const { title, tags, folded } = entryOf(note);
+    return terms.every((t) => title.includes(t) || tags.includes(t) || folded.includes(t));
   });
 }
 
