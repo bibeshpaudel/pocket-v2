@@ -8,14 +8,16 @@ import { Icon } from "../Pocket Design System/components/core/Icon.jsx";
 import { IconButton } from "../Pocket Design System/components/core/IconButton.jsx";
 import { Button } from "../Pocket Design System/components/core/Button.jsx";
 import { Textarea } from "../Pocket Design System/components/forms/Textarea.jsx";
+import { Input } from "../Pocket Design System/components/forms/Input.jsx";
 import { EmptyState } from "../Pocket Design System/components/surfaces/EmptyState.jsx";
+import { UNTITLED, normalizeNote, setContent, setTitle, displayTitle } from "./notes-title.js";
 
 const STORE_KEY = "pocket-notes";
 
 function loadNotes() {
   try {
     const v = JSON.parse(localStorage.getItem(STORE_KEY));
-    return Array.isArray(v) ? v : [];
+    return Array.isArray(v) ? v.filter((n) => n && typeof n === "object").map(normalizeNote) : [];
   } catch (e) {
     return [];
   }
@@ -33,13 +35,10 @@ function newId() {
   return "n_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 7);
 }
 
-function titleOf(text) {
-  const first = (text || "").split("\n").find((l) => l.trim().length > 0);
-  return first ? first.trim() : "Untitled note";
-}
-function previewOf(text) {
-  const lines = (text || "").split("\n").map((l) => l.trim()).filter(Boolean);
-  return lines.slice(1).join(" ") || "No additional text";
+// A manual title isn't taken from the content, so its preview starts at the first line.
+function previewOf(note) {
+  const lines = note.content.split("\n").map((l) => l.trim()).filter(Boolean);
+  return lines.slice(note.titleManuallyEdited ? 0 : 1).join(" ") || "No additional text";
 }
 function relTime(ts) {
   if (!ts) return "";
@@ -119,7 +118,6 @@ const css = `
 .pkt-notes-scrim { display: none; }
 .pkt-notes-editor { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4); }
 .pkt-notes-editor__meta { flex: none; display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); font-size: 12px; color: var(--text-tertiary); white-space: nowrap; }
-.pkt-notes-editor__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .pkt-notes-empty { flex: 1; min-width: 0; min-height: 0; overflow: auto; display: flex; padding: var(--space-4); }
 .pkt-notes-empty > * { margin: auto; }
 
@@ -137,7 +135,7 @@ const css = `
   .pkt-notes-scrim { display: block; position: absolute; inset: 0; z-index: 1; background: rgba(0,0,0,0.3); }
   .pkt-notes-editor { padding: var(--space-3); gap: var(--space-2); }
   /* 16px stops iOS from zooming the page when the editor is focused. */
-  .pkt-notes-editor .pkt-textarea { font-size: 16px; }
+  .pkt-notes-editor .pkt-textarea, .pkt-notes-editor .pkt-input { font-size: 16px; }
 }
 @media (max-width: 480px) {
   .pkt-notes-head { gap: var(--space-1); padding: var(--space-2); }
@@ -217,14 +215,20 @@ function NotesWindow({ onClose }) {
   const active = notes.find((n) => n.id === activeId) || null;
 
   const createNote = () => {
-    const note = { id: newId(), text: "", updatedAt: Date.now() };
+    const note = normalizeNote({ id: newId(), content: "", updatedAt: Date.now() });
     setNotes((prev) => [note, ...prev]);
     setActiveId(note.id);
     setDrawer(false);
   };
 
-  const updateActive = (text) => {
-    setNotes((prev) => prev.map((n) => (n.id === activeId ? { ...n, text, updatedAt: Date.now() } : n)));
+  // change is setContent or setTitle from the notes-title engine.
+  const updateActive = (change, value) => {
+    setNotes((prev) => prev.map((n) => (n.id === activeId ? { ...change(n, value), updatedAt: Date.now() } : n)));
+  };
+
+  // A title left blank goes back to the generated one, without counting as an edit.
+  const restoreTitle = () => {
+    setNotes((prev) => prev.map((n) => (n.id === activeId ? normalizeNote(n) : n)));
   };
 
   const deleteNote = (id) => {
@@ -279,8 +283,8 @@ function NotesWindow({ onClose }) {
                   <button type="button"
                     className={"pkt-notes-item" + (n.id === activeId ? " pkt-notes-item--on" : "")}
                     onClick={() => { setActiveId(n.id); setDrawer(false); }}>
-                    <span className="pkt-notes-item__title">{titleOf(n.text)}</span>
-                    <span className="pkt-notes-item__sub">{relTime(n.updatedAt)} · {previewOf(n.text)}</span>
+                    <span className="pkt-notes-item__title">{displayTitle(n)}</span>
+                    <span className="pkt-notes-item__sub">{relTime(n.updatedAt)} · {previewOf(n)}</span>
                   </button>
                   <span className="pkt-notes-item__del">
                     <IconButton icon="trash-2" label="Delete note" size="sm" onClick={() => deleteNote(n.id)} />
@@ -294,11 +298,15 @@ function NotesWindow({ onClose }) {
           {active ? (
             <div className="pkt-notes-editor">
               <div className="pkt-notes-editor__meta">
-                <span className="pkt-notes-editor__name">{titleOf(active.text)}</span>
+                <span>{active.titleManuallyEdited ? "Custom title" : "Automatic title"}</span>
                 <span>Edited {relTime(active.updatedAt)}</span>
               </div>
-              <Textarea mono={false} value={active.text} autoFocus
-                onChange={(e) => updateActive(e.target.value)}
+              <Input aria-label="Note title" value={active.title} placeholder={UNTITLED}
+                onChange={(e) => updateActive(setTitle, e.target.value)}
+                onBlur={restoreTitle}
+                style={{ flex: "none" }} />
+              <Textarea mono={false} value={active.content} autoFocus
+                onChange={(e) => updateActive(setContent, e.target.value)}
                 placeholder="Start typing… your note saves automatically."
                 style={{ flex: 1, minHeight: 0, resize: "none" }} />
             </div>
