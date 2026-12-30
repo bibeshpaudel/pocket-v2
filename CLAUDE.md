@@ -285,6 +285,11 @@ disagree, `content` wins. Keep the Tiptap import out of `Notes.jsx` and `notes-d
 extension makes notes that use it open as plain text. Bold/italic/strike typing rules and non-link paste rules are
 off on purpose so `__init__` is never rewritten.
 
+**notes search** (`NotesList` in `src/Notes.jsx` + `src/notes-search.js` engine, unit-tested): every keyword must appear in the
+title or content. Folded text is cached per note object in a WeakMap, so never mutate a note in place. `fold()` must keep string
+length (highlight positions depend on it). Results follow the field through `useDeferredValue`, and rows render 60 at a time.
+Ctrl/⌘+F is bound on `document` only while the notes window is open, so it runs before the Markdown tool's `window` listener.
+
 Extra deps installed: `@tiptap/*` (notes editor, lazy chunk), `blueimp-md5`, `hash-wasm`, `qrcode`, `react-router-dom`, `heic-to` +
 `heic2any` (HEIC decode for the image tools — `heic-to` primary, `heic2any` fallback; both lazy,
 own chunks), `@peculiar/x509`@^1 (cert-inspector X.509 parsing, lazy chunk), `mermaid` (mermaid editor, lazy

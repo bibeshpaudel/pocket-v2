@@ -3,7 +3,7 @@
 // ("pocket-notes") and saved on every keystroke — 100% client-side, nothing leaves the browser.
 // App-level UI assembled from DS primitives (Icon/IconButton/Button/Input + tokens).
 import React from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { Icon } from "../Pocket Design System/components/core/Icon.jsx";
 import { IconButton } from "../Pocket Design System/components/core/IconButton.jsx";
 import { Button } from "../Pocket Design System/components/core/Button.jsx";
@@ -12,11 +12,13 @@ import { EmptyState } from "../Pocket Design System/components/surfaces/EmptySta
 import { ErrorBoundary, ToolLoading } from "./ErrorBoundary.jsx";
 import { UNTITLED, normalizeNote, setTitle, displayTitle } from "./notes-title.js";
 import { setDoc } from "./notes-doc.js";
+import { normalizeQuery, queryTerms, searchNotes, excerpt, highlight } from "./notes-search.js";
 
 // The editor library only downloads when a note is first opened.
 const NotesEditor = React.lazy(() => import("./NotesEditor.jsx"));
 
 const STORE_KEY = "pocket-notes";
+const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
 function loadNotes() {
   try {
@@ -40,10 +42,12 @@ function newId() {
   return "n_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 7);
 }
 
+const PREVIEW_MAX = 200; // the list shows far less than this
+
 // A manual title isn't taken from the content, so its preview starts at the first line.
 function previewOf(note) {
   const lines = note.content.split("\n").map((l) => l.trim()).filter(Boolean);
-  return lines.slice(note.titleManuallyEdited ? 0 : 1).join(" ") || "No additional text";
+  return lines.slice(note.titleManuallyEdited ? 0 : 1).join(" ").slice(0, PREVIEW_MAX) || "No additional text";
 }
 function relTime(ts) {
   if (!ts) return "";
@@ -99,9 +103,18 @@ const css = `
   flex: none; width: var(--pkt-notes-side); min-height: 0; overflow: hidden;
   display: flex; flex-direction: column; background: var(--surface-app);
   border-right: 1px solid var(--border-subtle);
+  transition: width var(--duration-base) var(--ease-out);
+}
+/* Only closing delays visibility: when opening, the search field must be focusable at once. */
+.pkt-notes-list--closed {
+  width: 0; border-right-width: 0; visibility: hidden;
   transition: width var(--duration-base) var(--ease-out), visibility var(--duration-base);
 }
-.pkt-notes-list--closed { width: 0; border-right-width: 0; visibility: hidden; }
+.pkt-notes-search { flex: none; box-sizing: border-box; width: var(--pkt-notes-side); padding: var(--space-2) var(--space-2) 0; }
+.pkt-notes-search__field { position: relative; display: flex; align-items: center; color: var(--text-tertiary); }
+.pkt-notes-search__icon { position: absolute; left: var(--space-3); display: inline-flex; pointer-events: none; }
+.pkt-notes-search__clear { position: absolute; right: var(--space-1); display: inline-flex; }
+.pkt-notes-search__count { padding: var(--space-2) var(--space-2) 0; font-size: 12px; color: var(--text-tertiary); }
 /* Fixed inner width: rows don't reflow while the sidebar slides. */
 .pkt-notes-list__scroll { flex: 1; width: var(--pkt-notes-side); min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--space-2) var(--space-2); }
 .pkt-notes-list__none { padding: var(--space-3) var(--space-2); font-size: 12px; color: var(--text-tertiary); }
@@ -116,6 +129,8 @@ const css = `
 .pkt-notes-item--on { background: var(--surface-hover); border-color: var(--border-default); }
 .pkt-notes-item__title { padding-right: var(--space-6); font-size: var(--text-sm); font-weight: var(--weight-semibold); color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pkt-notes-item__sub { font-size: 12px; color: var(--text-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pkt-notes-item__sub--found { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
+.pkt-notes-item mark { border-radius: var(--radius-sm); background: var(--accent-soft); color: var(--text-accent); font-weight: var(--weight-semibold); }
 .pkt-notes-item__del { position: absolute; top: 6px; right: 6px; opacity: 0; transition: opacity var(--duration-fast) var(--ease-out); }
 .pkt-notes-row:hover .pkt-notes-item__del, .pkt-notes-row:focus-within .pkt-notes-item__del,
 .pkt-notes-item--on + .pkt-notes-item__del { opacity: 1; }
@@ -134,13 +149,16 @@ const css = `
   .pkt-notes-list {
     --pkt-notes-side: min(280px, 78vw);
     position: absolute; top: 0; bottom: 0; left: 0; z-index: 2; box-shadow: var(--shadow-3);
+    transition: transform var(--duration-base) var(--ease-out);
+  }
+  .pkt-notes-list--closed {
+    width: var(--pkt-notes-side); transform: translateX(-100%); box-shadow: none;
     transition: transform var(--duration-base) var(--ease-out), visibility var(--duration-base);
   }
-  .pkt-notes-list--closed { width: var(--pkt-notes-side); transform: translateX(-100%); box-shadow: none; }
   .pkt-notes-scrim { display: block; position: absolute; inset: 0; z-index: 1; background: rgba(0,0,0,0.3); }
   .pkt-notes-editor { padding: var(--space-3); gap: var(--space-2); }
-  /* 16px stops iOS from zooming the page when the title is focused. */
-  .pkt-notes-editor .pkt-input { font-size: 16px; }
+  /* 16px stops iOS from zooming the page when a field is focused. */
+  .pkt-notes-editor .pkt-input, .pkt-notes-search .pkt-input { font-size: 16px; }
 }
 @media (max-width: 480px) {
   .pkt-notes-head { gap: var(--space-1); padding: var(--space-2); }
@@ -153,7 +171,7 @@ const css = `
 }
 @media (prefers-reduced-motion: reduce) {
   .pkt-notes-overlay, .pkt-notes-overlay .pkt-notes-win { animation: none; }
-  .pkt-notes-list, .pkt-notes-item__del { transition: none; }
+  .pkt-notes-list, .pkt-notes-list--closed, .pkt-notes-item__del { transition: none; }
 }
 `;
 if (typeof document !== "undefined" && !document.getElementById("pkt-css-notes")) {
@@ -176,6 +194,70 @@ function useMediaQuery(query) {
   return matches;
 }
 
+const PAGE = 60; // rows rendered at first, and added each time the end comes near
+
+const Highlighted = ({ text, terms }) =>
+  highlight(text, terms).map((run, i) => (run.match ? <mark key={i}>{run.text}</mark> : run.text));
+
+// `when` is passed in, already formatted, so a memoized row still updates as time passes.
+const NoteRow = React.memo(function NoteRow({ note, on, when, terms, actions }) {
+  const found = excerpt(note, terms);
+  return (
+    <div className="pkt-notes-row">
+      <button type="button" className={"pkt-notes-item" + (on ? " pkt-notes-item--on" : "")}
+        onClick={() => actions.current.open(note.id)}>
+        <span className="pkt-notes-item__title"><Highlighted text={displayTitle(note)} terms={terms} /></span>
+        <span className={"pkt-notes-item__sub" + (found ? " pkt-notes-item__sub--found" : "")}>
+          {when} · <Highlighted text={found || previewOf(note)} terms={terms} />
+        </span>
+      </button>
+      <span className="pkt-notes-item__del">
+        <IconButton icon="trash-2" label="Delete note" size="sm" onClick={() => actions.current.remove(note.id)} />
+      </span>
+    </div>
+  );
+});
+
+// The results for `search` (a normalized query). Memoized, so typing in the search field
+// doesn't wait for it. `actions` is a ref to { open(id), remove(id) }.
+const NotesList = React.memo(function NotesList({ notes, search, activeId, actions }) {
+  const scroller = React.useRef(null);
+  const [limit, setLimit] = React.useState(PAGE);
+  React.useLayoutEffect(() => {
+    scroller.current.scrollTop = 0;
+    setLimit(PAGE);
+  }, [search]);
+
+  // Newest-edited first.
+  const ordered = React.useMemo(() => [...notes].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)), [notes]);
+  const terms = React.useMemo(() => queryTerms(search), [search]);
+  const results = React.useMemo(() => searchNotes(ordered, terms), [ordered, terms]);
+  const searching = terms.length > 0 && notes.length > 0;
+
+  const onScroll = (e) => {
+    const { scrollTop, clientHeight, scrollHeight } = e.currentTarget;
+    if (limit < results.length && scrollHeight - scrollTop < clientHeight * 2) setLimit(limit + PAGE);
+  };
+
+  return (
+    <>
+      <div role="status" className={searching ? "pkt-notes-search__count" : undefined}>
+        {searching ? `${results.length} matching ${results.length === 1 ? "note" : "notes"}` : null}
+      </div>
+      <div className="pkt-notes-list__scroll" ref={scroller} onScroll={onScroll}>
+        {notes.length === 0 ? (
+          <div className="pkt-notes-list__none">No notes yet. Create one to get started.</div>
+        ) : results.length === 0 ? (
+          <EmptyState icon="search-x" title={`No notes match “${search}”`} hint="Try fewer or different words."
+            style={{ overflowWrap: "anywhere" }} />
+        ) : results.slice(0, limit).map((n) => (
+          <NoteRow key={n.id} note={n} on={n.id === activeId} when={relTime(n.updatedAt)} terms={terms} actions={actions} />
+        ))}
+      </div>
+    </>
+  );
+});
+
 function NotesWindow({ onClose }) {
   const [notes, setNotes] = React.useState(loadNotes);
   const [activeId, setActiveId] = React.useState(() => {
@@ -192,6 +274,34 @@ function NotesWindow({ onClose }) {
   const sidebarOpen = narrow ? drawer : docked;
   const toggleSidebar = () => (narrow ? setDrawer((o) => !o) : setDocked((o) => !o));
   React.useEffect(() => { setDrawer(false); }, [narrow]);
+
+  // The field updates at once; the results follow when the browser has time.
+  const [query, setQuery] = React.useState("");
+  const search = React.useDeferredValue(normalizeQuery(query));
+  const winRef = React.useRef(null);
+  const searchRef = React.useRef(null);
+  const clearSearch = () => {
+    setQuery("");
+    searchRef.current.querySelector("input").focus();
+  };
+
+  // Ctrl+F (⌘F on macOS) goes to the search field only while this window is open. On `document`,
+  // it runs before the Markdown tool's own listener on `window`, which skips handled events.
+  React.useEffect(() => {
+    const onKey = (e) => {
+      const mod = isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+      if (!mod || e.altKey || e.shiftKey || e.defaultPrevented || e.key.toLowerCase() !== "f") return;
+      // A field on top of this window (the command palette) keeps the browser's find.
+      if (e.target.closest?.("input, textarea, select, [contenteditable]") && !winRef.current.contains(e.target)) return;
+      e.preventDefault();
+      flushSync(() => (narrow ? setDrawer(true) : setDocked(true))); // a hidden field can't take focus
+      const input = searchRef.current.querySelector("input");
+      input.focus({ preventScroll: true });
+      input.select();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [narrow]);
 
   // Play the exit animation, then unmount.
   const requestClose = React.useCallback(() => {
@@ -229,6 +339,7 @@ function NotesWindow({ onClose }) {
     focusId.current = note.id;
     setActiveId(note.id);
     setDrawer(false);
+    setQuery(""); // a blank note matches nothing, so it would be missing from the list
   };
 
   // change is setDoc (notes-doc) or setTitle (notes-title).
@@ -249,8 +360,14 @@ function NotesWindow({ onClose }) {
     });
   };
 
-  // Sort newest-edited first for the list.
-  const ordered = [...notes].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  const openNote = (id) => {
+    if (id !== activeId) focusId.current = null;
+    setActiveId(id);
+    setDrawer(false);
+  };
+
+  const listActions = React.useRef(null);
+  listActions.current = { open: openNote, remove: deleteNote };
 
   const sidebarToggle = sidebarOpen
     ? { icon: "panel-left-close", label: "Hide notes list" }
@@ -263,7 +380,7 @@ function NotesWindow({ onClose }) {
   return createPortal(
     <div className={"pkt-notes-overlay" + (closing ? " pkt-notes-overlay--closing" : "")}
       onMouseDown={(e) => { if (e.target === e.currentTarget) requestClose(); }}>
-      <div className={"pkt-notes-win" + (full ? " pkt-notes-win--full" : "")} role="dialog" aria-label="Notes" aria-modal="true">
+      <div ref={winRef} className={"pkt-notes-win" + (full ? " pkt-notes-win--full" : "")} role="dialog" aria-label="Notes" aria-modal="true">
         <div className="pkt-notes-head">
           <IconButton {...sidebarToggle} aria-expanded={sidebarOpen} onClick={toggleSidebar} />
           <span className="pkt-notes-head__title">
@@ -292,23 +409,27 @@ function NotesWindow({ onClose }) {
 
         <div className="pkt-notes-body">
           <div className={"pkt-notes-list" + (sidebarOpen ? "" : " pkt-notes-list--closed")}>
-            <div className="pkt-notes-list__scroll">
-              {ordered.length === 0 ? (
-                <div className="pkt-notes-list__none">No notes yet. Create one to get started.</div>
-              ) : ordered.map((n) => (
-                <div key={n.id} className="pkt-notes-row">
-                  <button type="button"
-                    className={"pkt-notes-item" + (n.id === activeId ? " pkt-notes-item--on" : "")}
-                    onClick={() => { if (n.id !== activeId) focusId.current = null; setActiveId(n.id); setDrawer(false); }}>
-                    <span className="pkt-notes-item__title">{displayTitle(n)}</span>
-                    <span className="pkt-notes-item__sub">{relTime(n.updatedAt)} · {previewOf(n)}</span>
-                  </button>
-                  <span className="pkt-notes-item__del">
-                    <IconButton icon="trash-2" label="Delete note" size="sm" onClick={() => deleteNote(n.id)} />
+            <div className="pkt-notes-search" role="search" ref={searchRef}>
+              <div className="pkt-notes-search__field">
+                <Input aria-label="Search notes" placeholder="Search notes…" title={`Search notes (${isMac ? "⌘F" : "Ctrl+F"})`}
+                  value={query} onChange={(e) => setQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    // Escape clears the search first; pressed again, it closes the window.
+                    if (e.key !== "Escape" || !query) return;
+                    e.stopPropagation();
+                    if (!e.nativeEvent.isComposing) clearSearch();
+                  }}
+                  autoComplete="off" spellCheck={false}
+                  style={{ paddingLeft: "var(--space-8)", paddingRight: "var(--space-8)" }} />
+                <span className="pkt-notes-search__icon"><Icon name="search" size={14} /></span>
+                {query ? (
+                  <span className="pkt-notes-search__clear">
+                    <IconButton icon="x" label="Clear search" size="sm" onClick={clearSearch} />
                   </span>
-                </div>
-              ))}
+                ) : null}
+              </div>
             </div>
+            <NotesList notes={notes} search={search} activeId={activeId} actions={listActions} />
           </div>
           {narrow && drawer ? <div className="pkt-notes-scrim" onClick={() => setDrawer(false)} /> : null}
 
